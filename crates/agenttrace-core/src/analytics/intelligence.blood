@@ -1,0 +1,195 @@
+namespace agenttrace_core.analytics
+
+@derive(std.Json)
+pub struct ModelPrice {
+    pub model: str
+    pub effective_date: str
+    pub input_per_1m_usd: f64
+    pub output_per_1m_usd: f64
+}
+
+@derive(std.Json)
+pub struct CostEstimate {
+    pub model: str
+    pub effective_date: str
+    pub input_tokens: u64
+    pub output_tokens: u64
+    pub estimated_usd: f64
+    pub pricing_available: bool
+}
+
+@derive(std.Json, Copy)
+pub struct LatencySummary {
+    pub timed_events: u64
+    pub total_duration_ms: u64
+    pub max_duration_ms: u64
+    pub avg_duration_ms: u64
+}
+
+@derive(std.Json)
+pub struct SessionComparison {
+    pub left_session_id: str
+    pub right_session_id: str
+    pub left_events: u64
+    pub right_events: u64
+    pub left_errors: u64
+    pub right_errors: u64
+    pub event_delta: i64
+    pub error_delta: i64
+}
+
+@derive(std.Json)
+pub struct SessionIntelligence {
+    pub anomalies: agenttrace_core.anomaly.SessionAnomalies
+    pub latency: LatencySummary
+}
+
+pub fn estimate_cost(
+    model: str,
+    input_tokens: u64,
+    output_tokens: u64,
+    pricing_table: Vec<ModelPrice>,
+) -> CostEstimate {
+    for price in pricing_table {
+        if price.model == model {
+            let in_cost = (input_tokens.to_f64() / 1_000_000.0) * price.input_per_1m_usd
+            let out_cost = (output_tokens.to_f64() / 1_000_000.0) * price.output_per_1m_usd
+            return CostEstimate {
+                model: model.clone(),
+                effective_date: price.effective_date.clone(),
+                input_tokens: input_tokens,
+                output_tokens: output_tokens,
+                estimated_usd: in_cost + out_cost,
+                pricing_available: true,
+            }
+        }
+    }
+
+    CostEstimate {
+        model: model.clone(),
+        effective_date: "unavailable",
+        input_tokens: input_tokens,
+        output_tokens: output_tokens,
+        estimated_usd: 0.0,
+        pricing_available: false,
+    }
+}
+
+pub fn summarize_latency(events: Vec<agenttrace_core.query.EventRecord>) -> LatencySummary {
+    let timed: u64 = 0
+    let total_ms: u64 = 0
+    let max_ms: u64 = 0
+
+    for ev in events {
+        let attrs = std.json.decode<Map<str, str>>(ev.attributes_json) catch {
+            std.json.Bad { .. } => Map.new()
+        }
+        if attrs.get_view("duration_ms") is .Some(raw_ms) {
+            let parsed_ms: Option<u64> = try {
+                .Some(std.text.parse_u64(raw_ms)?)
+            } catch {
+                std.Overflow { .. } => .None
+                std.Malformed { .. } => .None
+            }
+            if parsed_ms is .Some(ms) {
+                timed += 1
+                total_ms += ms
+                if ms > max_ms {
+                    max_ms = ms
+                }
+            }
+        }
+    }
+
+    let avg_ms: u64 = if timed > 0 { total_ms / timed } else { 0 }
+    LatencySummary {
+        timed_events: timed,
+        total_duration_ms: total_ms,
+        max_duration_ms: max_ms,
+        avg_duration_ms: avg_ms,
+    }
+}
+
+pub fn get_session_events(
+    db_path: str,
+    session_id: str,
+) -> Vec<agenttrace_core.query.EventRecord> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+
+    let rows = db.query_params(
+        "SELECT id, schema_version, project_id, session_id, trace_id, span_id, parent_span_id, event_type, timestamp, ingested_at, attributes_json FROM events WHERE session_id = ? ORDER BY timestamp ASC",
+        [bsqlite.OwnedVal.text(session_id)],
+    )?
+
+    let out: Vec<agenttrace_core.query.EventRecord> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        let id = if rows.cell(i, 0) is .Some(v) { v.as_str() ?? "" } else { "" }
+        let schema_version = if rows.cell(i, 1) is .Some(v) { v.as_str() ?? "1.0" } else { "1.0" }
+        let project_id = if rows.cell(i, 2) is .Some(v) { v.as_str() ?? "" } else { "" }
+        let sid = if rows.cell(i, 3) is .Some(v) { v.as_str() ?? "" } else { "" }
+        let trace_id = if rows.cell(i, 4) is .Some(v) { v.as_str() ?? "" } else { "" }
+        let span_id = if rows.cell(i, 5) is .Some(v) { v.as_str() ?? "" } else { "" }
+        let parent_span_id: Option<str> = if rows.cell(i, 6) is .Some(v) {
+            if v.is_null() { .None } else { v.as_str() }
+        } else {
+            .None
+        }
+        let event_type = if rows.cell(i, 7) is .Some(v) { v.as_str() ?? "" } else { "" }
+        let timestamp = if rows.cell(i, 8) is .Some(v) { v.as_str() ?? "" } else { "" }
+        let ingested_at = if rows.cell(i, 9) is .Some(v) { v.as_str() ?? "" } else { "" }
+        let attributes_json = if rows.cell(i, 10) is .Some(v) { v.as_str() ?? "{}" } else { "{}" }
+        out.push(agenttrace_core.query.EventRecord {
+            id: id,
+            schema_version: schema_version,
+            project_id: project_id,
+            session_id: sid,
+            trace_id: trace_id,
+            span_id: span_id,
+            parent_span_id: parent_span_id,
+            event_type: event_type,
+            timestamp: timestamp,
+            ingested_at: ingested_at,
+            attributes_json: attributes_json,
+        })
+    }
+    bsqlite.Database.close(move db)
+    out
+}
+
+pub fn analyze_session(
+    db_path: str,
+    session_id: str,
+) -> SessionIntelligence needs { std.sys.Fs } fails { bsqlite.Error } {
+    let events = get_session_events(db_path, session_id)?
+    let anomalies = agenttrace_core.anomaly.analyze_session_anomalies(session_id, events)
+    let latency = summarize_latency(events)
+    SessionIntelligence {
+        anomalies: move anomalies,
+        latency: latency,
+    }
+}
+
+pub fn compare_sessions(
+    db_path: str,
+    left_session_id: str,
+    right_session_id: str,
+) -> SessionComparison needs { std.sys.Fs } fails { bsqlite.Error } {
+    let left_intel = analyze_session(db_path, left_session_id)?
+    let right_intel = analyze_session(db_path, right_session_id)?
+    let left_ev = left_intel.anomalies.total_events
+    let right_ev = right_intel.anomalies.total_events
+    let left_err = left_intel.anomalies.error_count
+    let right_err = right_intel.anomalies.error_count
+
+    SessionComparison {
+        left_session_id: left_session_id.clone(),
+        right_session_id: right_session_id.clone(),
+        left_events: left_ev,
+        right_events: right_ev,
+        left_errors: left_err,
+        right_errors: right_err,
+        event_delta: right_ev.to_i64() - left_ev.to_i64(),
+        error_delta: right_err.to_i64() - left_err.to_i64(),
+    }
+}

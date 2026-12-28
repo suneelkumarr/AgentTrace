@@ -1,0 +1,43 @@
+namespace agenttrace_core.parser
+
+@derive(std.Json)
+pub struct AgentEvent {
+    pub schema_version: Option<str>
+    pub event_id: str
+    pub project_id: str
+    pub session_id: str
+    pub trace_id: str
+    pub span_id: str
+    pub parent_span_id: Option<str>
+    pub event_type: str
+    pub timestamp: str
+    pub attributes: Option<Map<str, str>>
+}
+
+@derive(Copy)
+pub struct InvalidEventError {
+    pub index: u64
+}
+
+pub fn parse_event(raw: str) -> AgentEvent fails { std.json.Bad } {
+    std.json.decode<AgentEvent>(raw)?
+}
+
+pub fn parse_event_opt(raw: str) -> Option<AgentEvent> {
+    .Some(parse_event(raw) catch { std.json.Bad { .. } => return .None })
+}
+
+pub fn parse_events_concurrent(raws: Vec<str>) -> Vec<AgentEvent> needs { std.tasks.Tasks } fails { InvalidEventError } {
+    let parsed = std.tasks.par_map(raws) { raw => parse_event_opt(raw) }
+    let out: Vec<AgentEvent> = Vec.with_capacity(parsed.len())
+    let idx: u64 = 0
+    for item in parsed {
+        if item is .Some(ev) {
+            out.push(ev.clone())
+        } else {
+            fail InvalidEventError { index: idx }
+        }
+        idx += 1
+    }
+    out
+}

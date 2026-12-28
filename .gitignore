@@ -1,0 +1,24 @@
+# Local databases & archives
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Node / Dashboard
+node_modules/
+apps/dashboard/dist/
+apps/cli/dist/
+
+# Blood build artifacts
+crates/agenttrace-core/.blood/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+*.key

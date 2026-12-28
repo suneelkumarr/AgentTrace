@@ -1,0 +1,110 @@
+namespace agenttrace_core
+
+test "claude_code_importer_maps_files_commands_and_redacts_secrets" {
+    let raw = """
+        {"sessionId":"cc_s1","uuid":"u1","parentUuid":null,"type":"system","timestamp":"2026-12-27T11:00:00Z","projectId":"p1","apiKey":"sk-cc-secret"}
+        {"sessionId":"cc_s1","uuid":"u2","parentUuid":"u1","type":"tool_use","timestamp":"2026-12-27T11:00:01Z","toolName":"Edit","filePath":"src/app.ts"}
+        {"sessionId":"cc_s1","uuid":"u3","parentUuid":"u1","type":"tool_result","timestamp":"2026-12-27T11:00:02Z","toolName":"Bash","command":"npm test","isError":true}
+        """
+    let events = agenttrace_core.ingestion.claude_code.import_jsonl(raw, 100)?
+    assert events.len() == 3
+    assert events[0].event_type == "session.started"
+    assert events[1].event_type == "file.modified"
+    assert events[2].event_type == "tool.failed"
+
+    if events[0].attributes is .Some(attrs) {
+        assert attrs.get_cloned("source") == .Some("claude-code")
+        assert attrs.get_cloned("api_key") == .Some("[REDACTED]")
+    } else {
+        assert false
+    }
+}
+
+test "codex_importer_maps_file_changes_and_failed_commands" {
+    let raw = """
+        {"id":"cx1","session_id":"cx_s1","parent_id":null,"type":"file_change","timestamp":"2026-12-27T11:10:00Z","file_path":"a.txt","action":"create"}
+        {"id":"cx2","session_id":"cx_s1","parent_id":"cx1","type":"file_change","timestamp":"2026-12-27T11:10:01Z","file_path":"b.txt","action":"delete"}
+        {"id":"cx3","session_id":"cx_s1","parent_id":"cx1","type":"exec_command","timestamp":"2026-12-27T11:10:02Z","command":"pytest","exit_code":1,"token":"ghp_secret"}
+        """
+    let events = agenttrace_core.ingestion.codex.import_jsonl(raw, 100)?
+    assert events.len() == 3
+    assert events[0].event_type == "file.created"
+    assert events[1].event_type == "file.deleted"
+    assert events[2].event_type == "tool.failed"
+
+    if events[2].attributes is .Some(attrs) {
+        assert attrs.get_cloned("source") == .Some("codex")
+        assert attrs.get_cloned("token") == .Some("[REDACTED]")
+    } else {
+        assert false
+    }
+}
+
+test "opencode_importer_maps_tools_patches_and_errors" {
+    let raw = """
+        {"part_id":"oc1","session_id":"oc_s1","parent_id":null,"kind":"tool","created_at":"2026-12-27T11:20:00Z","tool":"bash","status":"ok","command":"blood test"}
+        {"part_id":"oc2","session_id":"oc_s1","parent_id":"oc1","kind":"patch","created_at":"2026-12-27T11:20:01Z","file_path":"src/main.blood"}
+        {"part_id":"oc3","session_id":"oc_s1","parent_id":"oc1","kind":"error","created_at":"2026-12-27T11:20:02Z","secret":"Bearer abc"}
+        """
+    let events = agenttrace_core.ingestion.opencode.import_jsonl(raw, 100)?
+    assert events.len() == 3
+    assert events[0].event_type == "command.executed"
+    assert events[1].event_type == "file.modified"
+    assert events[2].event_type == "exception.raised"
+
+    if events[2].attributes is .Some(attrs) {
+        assert attrs.get_cloned("source") == .Some("opencode")
+        assert attrs.get_cloned("secret") == .Some("[REDACTED]")
+    } else {
+        assert false
+    }
+}
+
+test "importers_reject_malformed_lines_with_line_number" {
+    let bad_cc = """
+        {"sessionId":"cc_s1","uuid":"u1","parentUuid":null,"type":"system","timestamp":"2026-12-27T11:00:00Z"}
+        {not json
+        """
+    let cc_failed = try {
+        let _ = agenttrace_core.ingestion.claude_code.import_jsonl(bad_cc, 100)?
+        false
+    } catch {
+        agenttrace_core.ingestion.claude_code.ImportError { line, .. } => line == 2
+    }
+    assert cc_failed
+
+    let cx_failed = try {
+        let _ = agenttrace_core.ingestion.codex.import_jsonl("{bad", 100)?
+        false
+    } catch {
+        agenttrace_core.ingestion.codex.ImportError { line, .. } => line == 1
+    }
+    assert cx_failed
+
+    let oc_failed = try {
+        let _ = agenttrace_core.ingestion.opencode.import_jsonl("{bad", 100)?
+        false
+    } catch {
+        agenttrace_core.ingestion.opencode.ImportError { line, .. } => line == 1
+    }
+    assert oc_failed
+}
+
+test "cli_import_supports_provider_formats_and_rejects_unknown_format" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_w6_cli")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "w6.db")
+        let cc_path = std.path.join(tmp.path(), "cc.jsonl")
+
+        let cc_raw = """
+            {"sessionId":"cc_cli","uuid":"u1","parentUuid":null,"type":"system","timestamp":"2026-12-27T11:00:00Z"}
+            {"sessionId":"cc_cli","uuid":"u2","parentUuid":"u1","type":"tool_use","timestamp":"2026-12-27T11:00:01Z","toolName":"Write","filePath":"README.md"}
+            """
+        std.sys.write_text(cc_path, cc_raw)?
+
+        assert run_cli(["import", cc_path.clone(), "--format", "claude-code", "--db", db_path.clone()]) == 0
+        assert run_cli(["inspect", "cc_cli", "--db", db_path.clone()]) == 0
+        assert run_cli(["import", cc_path, "--format", "unknown-agent", "--db", db_path]) == 2
+    }
+}

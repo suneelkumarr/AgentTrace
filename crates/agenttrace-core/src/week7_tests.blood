@@ -1,0 +1,80 @@
+namespace agenttrace_core
+
+test "repeated_command_and_failure_categorization" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_w7_anom")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "anom.db")
+
+        let jsonl = """
+            {"event_id":"a1","project_id":"p1","session_id":"s_anom","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-27T10:00:00Z","attributes":{"command":"npm test","duration_ms":"120"}}
+            {"event_id":"a2","project_id":"p1","session_id":"s_anom","trace_id":"t1","span_id":"sp2","parent_span_id":"sp1","event_type":"tool.failed","timestamp":"2026-12-27T10:00:01Z","attributes":{"command":"npm test","duration_ms":"80"}}
+            {"event_id":"a3","project_id":"p1","session_id":"s_anom","trace_id":"t1","span_id":"sp3","parent_span_id":"sp1","event_type":"exception.raised","timestamp":"2026-12-27T10:00:02Z","attributes":{"duration_ms":"40"}}
+            """
+        let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
+        let _ = agenttrace_core.storage.persist_events(db_path, events)?
+
+        let intel = agenttrace_core.analytics.analyze_session(db_path, "s_anom")?
+        assert intel.anomalies.total_events == 3
+        assert intel.anomalies.error_count == 2
+        assert intel.anomalies.repeated_commands.len() == 1
+        assert intel.anomalies.repeated_commands[0].command == "npm test"
+        assert intel.anomalies.repeated_commands[0].count == 2
+        assert intel.anomalies.failure_categories.len() == 2
+
+        assert intel.latency.timed_events == 3
+        assert intel.latency.total_duration_ms == 240
+        assert intel.latency.max_duration_ms == 120
+        assert intel.latency.avg_duration_ms == 80
+    }
+}
+
+test "configurable_dated_model_pricing_and_unavailable_fallback" {
+    let pricing: Vec<agenttrace_core.analytics.ModelPrice> = [
+        agenttrace_core.analytics.ModelPrice {
+            model: "claude-sonnet-4",
+            effective_date: "2026-12-01",
+            input_per_1m_usd: 3.0,
+            output_per_1m_usd: 15.0,
+        },
+    ]
+
+    let known = agenttrace_core.analytics.estimate_cost("claude-sonnet-4", 1_000_000, 100_000, pricing)
+    assert known.pricing_available
+    assert known.effective_date == "2026-12-01"
+    assert known.estimated_usd > 4.49 && known.estimated_usd < 4.51
+
+    let unknown = agenttrace_core.analytics.estimate_cost("unknown-model", 500_000, 50_000, pricing)
+    assert !unknown.pricing_available
+    assert unknown.effective_date == "unavailable"
+    assert unknown.estimated_usd == 0.0
+}
+
+test "session_comparison_and_cli_commands" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_w7_cmp")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "cmp.db")
+
+        let jsonl = """
+            {"event_id":"l1","project_id":"p1","session_id":"s_left","trace_id":"tl1","span_id":"sp1","parent_span_id":null,"event_type":"tool.failed","timestamp":"2026-12-27T10:00:00Z"}
+            {"event_id":"r1","project_id":"p1","session_id":"s_right","trace_id":"tr1","span_id":"sp2","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:01Z"}
+            {"event_id":"r2","project_id":"p1","session_id":"s_right","trace_id":"tr1","span_id":"sp3","parent_span_id":"sp2","event_type":"span.completed","timestamp":"2026-12-27T10:00:02Z"}
+            """
+        let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
+        let _ = agenttrace_core.storage.persist_events(db_path, events)?
+
+        let cmp = agenttrace_core.analytics.compare_sessions(db_path, "s_left", "s_right")?
+        assert cmp.left_events == 1
+        assert cmp.right_events == 2
+        assert cmp.left_errors == 1
+        assert cmp.right_errors == 0
+        assert cmp.event_delta == 1
+        assert cmp.error_delta == -1
+
+        assert run_cli(["analyze", "s_left", "--db", db_path.clone()]) == 0
+        assert run_cli(["compare", "s_left", "s_right", "--db", db_path.clone()]) == 0
+        assert run_cli(["analyze"]) == 2
+        assert run_cli(["compare", "only_one"]) == 2
+    }
+}

@@ -1,0 +1,217 @@
+namespace agenttrace_core.storage
+
+pub fn ensure_migrations(mut db: bsqlite.Database) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.exec("""
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL
+        )
+        """)?
+    let rows = db.query("SELECT version FROM schema_migrations WHERE version = 1")?
+    if rows.len() == 0 {
+        db.transaction { tx =>
+            tx.exec("""
+                CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL
+                )
+                """)?
+            tx.exec("""
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'active'
+                )
+                """)?
+            tx.exec("""
+                CREATE TABLE IF NOT EXISTS traces (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'ok',
+                    started_at TEXT NOT NULL
+                )
+                """)?
+            tx.exec("""
+                CREATE TABLE IF NOT EXISTS spans (
+                    id TEXT PRIMARY KEY,
+                    trace_id TEXT NOT NULL,
+                    parent_id TEXT,
+                    name TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'ok',
+                    started_at TEXT NOT NULL
+                )
+                """)?
+            tx.exec("""
+                CREATE TABLE IF NOT EXISTS events (
+                    id TEXT PRIMARY KEY,
+                    schema_version TEXT NOT NULL DEFAULT '1.0',
+                    project_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    trace_id TEXT NOT NULL,
+                    span_id TEXT NOT NULL,
+                    parent_span_id TEXT,
+                    event_type TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    attributes_json TEXT NOT NULL DEFAULT '{}'
+                )
+                """)?
+            tx.exec("CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions (project_id, started_at)")?
+            tx.exec("CREATE INDEX IF NOT EXISTS idx_traces_session ON traces (session_id, status)")?
+            tx.exec("CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans (trace_id, parent_id)")?
+            tx.exec("CREATE INDEX IF NOT EXISTS idx_events_trace_id ON events (trace_id)")?
+            tx.exec("CREATE INDEX IF NOT EXISTS idx_events_session_id ON events (session_id)")?
+            tx.exec("CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events (timestamp)")?
+            tx.exec("INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-12-27T00:00:00Z')")?
+            ()
+        }?
+    }
+    let rows_v2 = db.query("SELECT version FROM schema_migrations WHERE version = 2")?
+    if rows_v2.len() == 0 {
+        db.transaction { tx =>
+            tx.exec("ALTER TABLE events ADD COLUMN ingested_at TEXT NOT NULL DEFAULT ''")?
+            tx.exec("INSERT INTO schema_migrations (version, applied_at) VALUES (2, '2026-12-28T00:00:00Z')")?
+            ()
+        }?
+    }
+}
+
+pub fn init_database(db_path: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+    ensure_migrations(mut db)?
+    bsqlite.Database.close(move db)
+}
+
+pub fn persist_events(db_path: str, events: Vec<agenttrace_core.parser.AgentEvent>) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+    ensure_migrations(mut db)?
+    let ingested_at = std.time.format_rfc3339(std.sys.Clock.wall())
+
+    let inserted = db.transaction { tx =>
+        let total: i64 = 0
+        for ev in events {
+            tx.exec_params(
+                "INSERT OR IGNORE INTO projects (id, name) VALUES (?, ?)",
+                [bsqlite.OwnedVal.text(ev.project_id.clone()), bsqlite.OwnedVal.text(ev.project_id.clone())],
+            )?
+
+            let initial_session_status = if ev.event_type == "session.completed" { "completed" } else { "active" }
+            tx.exec_params(
+                "INSERT OR IGNORE INTO sessions (id, project_id, started_at, status) VALUES (?, ?, ?, ?)",
+                [
+                    bsqlite.OwnedVal.text(ev.session_id.clone()),
+                    bsqlite.OwnedVal.text(ev.project_id.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(initial_session_status),
+                ],
+            )?
+            if ev.event_type == "session.completed" {
+                tx.exec_params(
+                    "UPDATE sessions SET status = 'completed' WHERE id = ?",
+                    [bsqlite.OwnedVal.text(ev.session_id.clone())],
+                )?
+            }
+
+            let is_error = ev.event_type == "tool.failed" || ev.event_type == "span.failed" || ev.event_type == "exception.raised"
+            let trace_status = if is_error { "error" } else { "ok" }
+            tx.exec_params(
+                "INSERT OR IGNORE INTO traces (id, session_id, status, started_at) VALUES (?, ?, ?, ?)",
+                [
+                    bsqlite.OwnedVal.text(ev.trace_id.clone()),
+                    bsqlite.OwnedVal.text(ev.session_id.clone()),
+                    bsqlite.OwnedVal.text(trace_status),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                ],
+            )?
+            if is_error {
+                tx.exec_params(
+                    "UPDATE traces SET status = 'error' WHERE id = ?",
+                    [bsqlite.OwnedVal.text(ev.trace_id.clone())],
+                )?
+            }
+
+            let span_parent = if ev.parent_span_id is .Some(p) {
+                bsqlite.OwnedVal.text(p)
+            } else {
+                bsqlite.OwnedVal.Null
+            }
+            tx.exec_params(
+                "INSERT OR IGNORE INTO spans (id, trace_id, parent_id, name, status, started_at) VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    bsqlite.OwnedVal.text(ev.span_id.clone()),
+                    bsqlite.OwnedVal.text(ev.trace_id.clone()),
+                    move span_parent,
+                    bsqlite.OwnedVal.text(ev.event_type.clone()),
+                    bsqlite.OwnedVal.text(trace_status),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                ],
+            )?
+            if is_error {
+                tx.exec_params(
+                    "UPDATE spans SET status = 'error' WHERE id = ?",
+                    [bsqlite.OwnedVal.text(ev.span_id.clone())],
+                )?
+            }
+
+            let parent_val = if ev.parent_span_id is .Some(p) {
+                bsqlite.OwnedVal.text(p)
+            } else {
+                bsqlite.OwnedVal.Null
+            }
+            let version = ev.schema_version ?? "1.0"
+            let attrs_json = if ev.attributes is .Some(attrs) {
+                std.json.encode(attrs)
+            } else {
+                "{}"
+            }
+            total += tx.exec_params(
+                "INSERT OR IGNORE INTO events (id, schema_version, project_id, session_id, trace_id, span_id, parent_span_id, event_type, timestamp, ingested_at, attributes_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    bsqlite.OwnedVal.text(ev.event_id.clone()),
+                    bsqlite.OwnedVal.text(version),
+                    bsqlite.OwnedVal.text(ev.project_id.clone()),
+                    bsqlite.OwnedVal.text(ev.session_id.clone()),
+                    bsqlite.OwnedVal.text(ev.trace_id.clone()),
+                    bsqlite.OwnedVal.text(ev.span_id.clone()),
+                    move parent_val,
+                    bsqlite.OwnedVal.text(ev.event_type.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ingested_at.clone()),
+                    bsqlite.OwnedVal.text(attrs_json),
+                ],
+            )?
+        }
+        total
+    }?
+    bsqlite.Database.close(move db)
+    inserted
+}
+
+pub fn delete_session(db_path: str, session_id: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+    ensure_migrations(mut db)?
+    let deleted = db.transaction { tx =>
+        let ev_deleted = tx.exec_params(
+            "DELETE FROM events WHERE session_id = ?",
+            [bsqlite.OwnedVal.text(session_id.clone())],
+        )?
+        let _ = tx.exec_params(
+            "DELETE FROM spans WHERE trace_id IN (SELECT id FROM traces WHERE session_id = ?)",
+            [bsqlite.OwnedVal.text(session_id.clone())],
+        )?
+        let _ = tx.exec_params(
+            "DELETE FROM traces WHERE session_id = ?",
+            [bsqlite.OwnedVal.text(session_id.clone())],
+        )?
+        let _ = tx.exec_params(
+            "DELETE FROM sessions WHERE id = ?",
+            [bsqlite.OwnedVal.text(session_id)],
+        )?
+        ev_deleted
+    }?
+    bsqlite.Database.close(move db)
+    deleted
+}

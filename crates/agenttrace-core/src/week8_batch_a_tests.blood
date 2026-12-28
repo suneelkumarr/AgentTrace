@@ -1,0 +1,105 @@
+namespace agenttrace_core
+
+test "canonical_interrupted_and_annotation_events_accepted" {
+    let ev1 = agenttrace_core.parser.parse_event("""
+        {"event_id":"int_1","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"session.interrupted","timestamp":"2026-12-27T10:00:00Z"}
+        """)?
+    let ev2 = agenttrace_core.parser.parse_event("""
+        {"event_id":"ann_1","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp2","parent_span_id":"sp1","event_type":"annotation.created","timestamp":"2026-12-27T10:00:01Z"}
+        """)?
+    let n1 = agenttrace_core.normalization.normalize_and_redact(ev1)?
+    let n2 = agenttrace_core.normalization.normalize_and_redact(ev2)?
+    assert n1.event_type == "session.interrupted"
+    assert n2.event_type == "annotation.created"
+}
+
+test "detect_span_cycles_finds_self_and_two_node_cycles" {
+    let valid_dag: Vec<agenttrace_core.parser.AgentEvent> = [
+        agenttrace_core.parser.parse_event("""
+            {"event_id":"d1","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-27T10:00:00Z"}
+            """)?,
+        agenttrace_core.parser.parse_event("""
+            {"event_id":"d2","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp2","parent_span_id":"sp1","event_type":"tool.completed","timestamp":"2026-12-27T10:00:01Z"}
+            """)?,
+    ]
+    assert agenttrace_core.correlation.detect_span_cycles(valid_dag).len() == 0
+
+    let cyclic: Vec<agenttrace_core.parser.AgentEvent> = [
+        agenttrace_core.parser.parse_event("""
+            {"event_id":"c1","project_id":"p1","session_id":"s1","trace_id":"t2","span_id":"sp_a","parent_span_id":"sp_b","event_type":"span.started","timestamp":"2026-12-27T10:00:00Z"}
+            """)?,
+        agenttrace_core.parser.parse_event("""
+            {"event_id":"c2","project_id":"p1","session_id":"s1","trace_id":"t2","span_id":"sp_b","parent_span_id":"sp_a","event_type":"span.completed","timestamp":"2026-12-27T10:00:01Z"}
+            """)?,
+    ]
+    let found = agenttrace_core.correlation.detect_span_cycles(cyclic)
+    assert found.len() == 2
+}
+
+test "projects_session_detail_ingested_at_and_retention_delete" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_ba")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "ba.db")
+
+        let jsonl = """
+            {"event_id":"ba1","project_id":"proj_alpha","session_id":"sess_ba","trace_id":"tr_ba","span_id":"sp1","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-27T10:00:00Z"}
+            {"event_id":"ba2","project_id":"proj_alpha","session_id":"sess_ba","trace_id":"tr_ba","span_id":"sp2","parent_span_id":"sp1","event_type":"tool.completed","timestamp":"2026-12-27T10:00:01Z"}
+            """
+        let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
+        let _ = agenttrace_core.storage.persist_events(db_path, events)?
+
+        let projects = agenttrace_core.query.list_projects(db_path, 10, 0)?
+        assert projects.len() == 1
+        assert projects[0].id == "proj_alpha"
+
+        let s_detail = agenttrace_core.query.get_session_detail(db_path, "sess_ba")?
+        if s_detail is .Some(sd) {
+            assert sd.session.id == "sess_ba"
+            assert sd.traces.len() == 1
+        } else {
+            assert false
+        }
+
+        let t_detail = agenttrace_core.query.get_trace_detail(db_path, "tr_ba")?
+        if t_detail is .Some(td) {
+            assert td.events.len() == 2
+            assert !td.events[0].ingested_at.is_empty()
+        } else {
+            assert false
+        }
+
+        let deleted = agenttrace_core.storage.delete_session(db_path, "sess_ba")?
+        assert deleted == 2
+        assert agenttrace_core.query.get_session_detail(db_path, "sess_ba")? is .None
+        assert agenttrace_core.query.get_trace_detail(db_path, "tr_ba")? is .None
+    }
+}
+
+test "cli_init_version_doctor_export_dry_run_and_prune" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_cli_ba")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "cli_ba.db")
+        let jsonl_path = std.path.join(tmp.path(), "cli_ba.jsonl")
+
+        let jsonl = """
+            {"event_id":"cb1","project_id":"p1","session_id":"s_cb","trace_id":"t_cb","span_id":"sp1","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-27T10:00:00Z"}
+            """
+        std.sys.write_text(jsonl_path, jsonl)?
+
+        assert run_cli(["version"]) == 0
+        assert run_cli(["init", "--db", db_path.clone()]) == 0
+        assert run_cli(["doctor", "--db", db_path.clone()]) == 0
+
+        assert run_cli(["import", jsonl_path.clone(), "--dry-run", "--db", db_path.clone()]) == 0
+        assert agenttrace_core.analytics.get_overview_metrics(db_path)?.total_events == 0
+
+        assert run_cli(["import", jsonl_path, "--db", db_path.clone()]) == 0
+        assert run_cli(["export", "t_cb", "--db", db_path.clone()]) == 0
+        assert run_cli(["export", "missing_trace", "--db", db_path.clone()]) == 1
+        assert run_cli(["prune", "s_cb", "--db", db_path.clone()]) == 0
+        assert agenttrace_core.analytics.get_overview_metrics(db_path)?.total_events == 0
+        assert run_cli(["prune"]) == 2
+    }
+}

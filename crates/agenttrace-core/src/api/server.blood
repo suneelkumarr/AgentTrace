@@ -1,0 +1,346 @@
+namespace agenttrace_core.api
+
+@derive(std.Json)
+pub struct HealthResponse {
+    pub status: str
+    pub service: str
+    pub version: str
+}
+
+@derive(std.Json)
+pub struct IngestResponse {
+    pub accepted: i64
+    pub trace_id: str
+}
+
+@derive(std.Json)
+pub struct BatchTracesRequest {
+    pub lines: Vec<str>
+}
+
+@derive(std.Json, Copy)
+pub struct BatchTracesResponse {
+    pub accepted: i64
+    pub trace_count: u64
+    pub orphan_parents: u64
+    pub cyclic_spans: u64
+}
+
+@derive(std.Json)
+pub struct TracesListResponse {
+    pub traces: Vec<agenttrace_core.query.TraceSummary>
+}
+
+@derive(std.Json)
+pub struct SessionsListResponse {
+    pub sessions: Vec<agenttrace_core.query.SessionSummary>
+}
+
+@derive(std.Json)
+pub struct ProjectsListResponse {
+    pub projects: Vec<agenttrace_core.query.ProjectSummary>
+}
+
+@derive(std.Json, Copy)
+pub struct DeleteSessionResponse {
+    pub deleted_events: i64
+}
+
+@derive(std.Json)
+pub struct CostEstimateRequest {
+    pub model: str
+    pub input_tokens: u64
+    pub output_tokens: u64
+    pub pricing_table: Vec<agenttrace_core.analytics.ModelPrice>
+}
+
+fn parse_query_params(raw_query: [u8]) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let q = std.text.from_utf8_slice(raw_query) catch { std.Malformed { .. } => return out }
+    if q.is_empty() {
+        return out
+    }
+    for pair in q.split("&") {
+        let parts = pair.split("=")
+        if parts.len() >= 2 {
+            out.insert(parts[0].clone(), parts[1].clone())
+        }
+    }
+    out
+}
+
+fn parse_u64_or(params: Map<str, str>, key: str, fallback: u64) -> u64 {
+    if params.get_view(key) is .Some(raw) {
+        std.text.parse_u64(raw) ?? fallback
+    } else {
+        fallback
+    }
+}
+
+pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/v1/health", 1)?
+        b.add(http.Method.Post, "/v1/events", 2)?
+        b.add(http.Method.Post, "/v1/traces", 3)?
+        b.add(http.Method.Get, "/v1/traces/{id}", 4)?
+        b.add(http.Method.Post, "/v1/events/jsonl", 5)?
+        b.add(http.Method.Get, "/v1/traces", 6)?
+        b.add(http.Method.Get, "/v1/sessions", 7)?
+        b.add(http.Method.Get, "/v1/metrics/overview", 8)?
+        b.add(http.Method.Post, "/v1/import/{provider}", 9)?
+        b.add(http.Method.Get, "/v1/sessions/compare", 10)?
+        b.add(http.Method.Get, "/v1/sessions/{id}/intelligence", 11)?
+        b.add(http.Method.Post, "/v1/cost/estimate", 12)?
+        b.add(http.Method.Get, "/v1/projects", 13)?
+        b.add(http.Method.Get, "/v1/sessions/{id}", 14)?
+        b.add(http.Method.Get, "/v1/export/{id}", 15)?
+        b.add(http.Method.Delete, "/v1/sessions/{id}", 16)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        match req.route_id() {
+            1 => http.Response.json(200, HealthResponse {
+                status: "ok",
+                service: "agenttrace-core",
+                version: "0.1.0",
+            })
+            2 => {
+                let raw_ev = req.json<agenttrace_core.parser.AgentEvent>() catch {
+                    http.Answered { .. } => return http.Response.error_json(400, "invalid_json", "Invalid AgentEvent JSON payload")
+                }
+                let ev = agenttrace_core.normalization.normalize_and_redact(raw_ev) catch {
+                    agenttrace_core.normalization.ValidationError { field, reason } => {
+                        return http.Response.error_json(422, "validation_error", "${field}: ${reason}")
+                    }
+                }
+                let trace_id = ev.trace_id.clone()
+                let batch: Vec<agenttrace_core.parser.AgentEvent> = [move ev]
+                let inserted = agenttrace_core.storage.persist_events(db_path, batch) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, IngestResponse {
+                    accepted: inserted,
+                    trace_id: trace_id,
+                })
+            }
+            3 => {
+                let body = req.json<BatchTracesRequest>() catch {
+                    http.Answered { .. } => return http.Response.error_json(400, "invalid_json", "Invalid BatchTracesRequest JSON payload")
+                }
+                let parsed = agenttrace_core.parser.parse_events_concurrent(body.lines) catch {
+                    agenttrace_core.parser.InvalidEventError { .. } => return http.Response.error_json(400, "invalid_event", "One or more event lines failed JSON parsing")
+                }
+                let normalized: Vec<agenttrace_core.parser.AgentEvent> = Vec.with_capacity(parsed.len())
+                for raw_ev in parsed {
+                    let norm = agenttrace_core.normalization.normalize_and_redact(raw_ev) catch {
+                        agenttrace_core.normalization.ValidationError { field, reason } => {
+                            return http.Response.error_json(422, "validation_error", "${field}: ${reason}")
+                        }
+                    }
+                    normalized.push(move norm)
+                }
+                let deduped = agenttrace_core.correlation.dedup_events(normalized)
+                let grouped = agenttrace_core.correlation.correlate_by_trace(deduped)
+                let orphans = agenttrace_core.correlation.find_orphan_span_ids(deduped)
+                let cycles = agenttrace_core.correlation.detect_span_cycles(deduped)
+                let inserted = agenttrace_core.storage.persist_events(db_path, deduped) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, BatchTracesResponse {
+                    accepted: inserted,
+                    trace_count: grouped.len(),
+                    orphan_parents: orphans.len(),
+                    cyclic_spans: cycles.len(),
+                })
+            }
+            4 => {
+                let tid = req.param(0) ?? ""
+                if tid.is_empty() {
+                    return http.Response.error_json(400, "missing_trace_id", "Trace ID is required")
+                }
+                let detail = agenttrace_core.query.get_trace_detail(db_path, tid) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                if detail is .Some(d) {
+                    http.Response.json(200, d)
+                } else {
+                    http.Response.error_json(404, "trace_not_found", "Trace not found")
+                }
+            }
+            5 => {
+                let raw_text = std.text.from_utf8_slice(req.body_bytes()) catch {
+                    std.Malformed { .. } => return http.Response.error_json(400, "invalid_utf8", "Request body must be valid UTF-8")
+                }
+                let events = agenttrace_core.ingestion.ingest_jsonl(raw_text, 10000) catch {
+                    agenttrace_core.ingestion.JsonlError { line, reason } => {
+                        return http.Response.error_json(422, "jsonl_error", "Line ${line}: ${reason}")
+                    }
+                }
+                let deduped = agenttrace_core.correlation.dedup_events(events)
+                let grouped = agenttrace_core.correlation.correlate_by_trace(deduped)
+                let orphans = agenttrace_core.correlation.find_orphan_span_ids(deduped)
+                let cycles = agenttrace_core.correlation.detect_span_cycles(deduped)
+                let inserted = agenttrace_core.storage.persist_events(db_path, deduped) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, BatchTracesResponse {
+                    accepted: inserted,
+                    trace_count: grouped.len(),
+                    orphan_parents: orphans.len(),
+                    cyclic_spans: cycles.len(),
+                })
+            }
+            6 => {
+                let q = parse_query_params(req.query())
+                let session_id = q.get_cloned("session_id")
+                let status = q.get_cloned("status")
+                let limit = parse_u64_or(q, "limit", 50)
+                let offset = parse_u64_or(q, "offset", 0)
+                let traces = agenttrace_core.query.list_traces(db_path, session_id, status, limit, offset) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, TracesListResponse { traces: move traces })
+            }
+            7 => {
+                let q = parse_query_params(req.query())
+                let project_id = q.get_cloned("project_id")
+                let limit = parse_u64_or(q, "limit", 50)
+                let offset = parse_u64_or(q, "offset", 0)
+                let sessions = agenttrace_core.query.list_sessions(db_path, project_id, limit, offset) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, SessionsListResponse { sessions: move sessions })
+            }
+            8 => {
+                let metrics = agenttrace_core.analytics.get_overview_metrics(db_path) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, metrics)
+            }
+            9 => {
+                let provider = req.param(0) ?? ""
+                let raw_text = std.text.from_utf8_slice(req.body_bytes()) catch {
+                    std.Malformed { .. } => return http.Response.error_json(400, "invalid_utf8", "Request body must be valid UTF-8")
+                }
+                let events = match provider {
+                    "claude-code" => agenttrace_core.ingestion.claude_code.import_jsonl(raw_text, 10000) catch {
+                        agenttrace_core.ingestion.claude_code.ImportError { line, reason } => {
+                            return http.Response.error_json(422, "import_error", "Line ${line}: ${reason}")
+                        }
+                    }
+                    "codex" => agenttrace_core.ingestion.codex.import_jsonl(raw_text, 10000) catch {
+                        agenttrace_core.ingestion.codex.ImportError { line, reason } => {
+                            return http.Response.error_json(422, "import_error", "Line ${line}: ${reason}")
+                        }
+                    }
+                    "opencode" => agenttrace_core.ingestion.opencode.import_jsonl(raw_text, 10000) catch {
+                        agenttrace_core.ingestion.opencode.ImportError { line, reason } => {
+                            return http.Response.error_json(422, "import_error", "Line ${line}: ${reason}")
+                        }
+                    }
+                    "canonical" => agenttrace_core.ingestion.ingest_jsonl(raw_text, 10000) catch {
+                        agenttrace_core.ingestion.JsonlError { line, reason } => {
+                            return http.Response.error_json(422, "import_error", "Line ${line}: ${reason}")
+                        }
+                    }
+                    _ => return http.Response.error_json(400, "unsupported_provider", "Supported providers: claude-code, codex, opencode, canonical")
+                }
+                let deduped = agenttrace_core.correlation.dedup_events(events)
+                let grouped = agenttrace_core.correlation.correlate_by_trace(deduped)
+                let orphans = agenttrace_core.correlation.find_orphan_span_ids(deduped)
+                let cycles = agenttrace_core.correlation.detect_span_cycles(deduped)
+                let inserted = agenttrace_core.storage.persist_events(db_path, deduped) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, BatchTracesResponse {
+                    accepted: inserted,
+                    trace_count: grouped.len(),
+                    orphan_parents: orphans.len(),
+                    cyclic_spans: cycles.len(),
+                })
+            }
+            10 => {
+                let q = parse_query_params(req.query())
+                let left = q.get_cloned("left") ?? ""
+                let right = q.get_cloned("right") ?? ""
+                if left.is_empty() || right.is_empty() {
+                    return http.Response.error_json(400, "missing_sessions", "Query parameters 'left' and 'right' are required")
+                }
+                let cmp = agenttrace_core.analytics.compare_sessions(db_path, left, right) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, cmp)
+            }
+            11 => {
+                let sid = req.param(0) ?? ""
+                if sid.is_empty() {
+                    return http.Response.error_json(400, "missing_session_id", "Session ID is required")
+                }
+                let intel = agenttrace_core.analytics.analyze_session(db_path, sid) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, intel)
+            }
+            12 => {
+                let body = req.json<CostEstimateRequest>() catch {
+                    http.Answered { .. } => return http.Response.error_json(400, "invalid_json", "Invalid CostEstimateRequest JSON payload")
+                }
+                let est = agenttrace_core.analytics.estimate_cost(
+                    body.model,
+                    body.input_tokens,
+                    body.output_tokens,
+                    body.pricing_table,
+                )
+                http.Response.json(200, est)
+            }
+            13 => {
+                let q = parse_query_params(req.query())
+                let limit = parse_u64_or(q, "limit", 50)
+                let offset = parse_u64_or(q, "offset", 0)
+                let projects = agenttrace_core.query.list_projects(db_path, limit, offset) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, ProjectsListResponse { projects: move projects })
+            }
+            14 => {
+                let sid = req.param(0) ?? ""
+                if sid.is_empty() {
+                    return http.Response.error_json(400, "missing_session_id", "Session ID is required")
+                }
+                let detail = agenttrace_core.query.get_session_detail(db_path, sid) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                if detail is .Some(d) {
+                    http.Response.json(200, d)
+                } else {
+                    http.Response.error_json(404, "session_not_found", "Session not found")
+                }
+            }
+            15 => {
+                let tid = req.param(0) ?? ""
+                if tid.is_empty() {
+                    return http.Response.error_json(400, "missing_trace_id", "Trace ID is required")
+                }
+                let detail = agenttrace_core.query.get_trace_detail(db_path, tid) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                if detail is .Some(d) {
+                    http.Response.json(200, d).with_header("Content-Disposition", "attachment; filename=\"trace-${tid}.json\"")
+                } else {
+                    http.Response.error_json(404, "trace_not_found", "Trace not found")
+                }
+            }
+            16 => {
+                let sid = req.param(0) ?? ""
+                if sid.is_empty() {
+                    return http.Response.error_json(400, "missing_session_id", "Session ID is required")
+                }
+                let deleted = agenttrace_core.storage.delete_session(db_path, sid) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, DeleteSessionResponse { deleted_events: deleted })
+            }
+            _ => http.Response.status_json(404)
+        }
+    }
+}

@@ -1,0 +1,32 @@
+namespace agenttrace_core.ingestion
+
+pub struct JsonlError {
+    pub line: u64
+    pub reason: str
+}
+
+pub fn ingest_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { JsonlError } {
+    let lines = raw.lines()
+    let out: Vec<agenttrace_core.parser.AgentEvent> = []
+    let line_no: u64 = 0
+    for line in lines {
+        line_no += 1
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        if out.len() >= max_lines {
+            fail JsonlError { line: line_no, reason: "exceeded max_lines limit" }
+        }
+        let parsed = agenttrace_core.parser.parse_event(trimmed) catch {
+            std.json.Bad { .. } => fail JsonlError { line: line_no, reason: "malformed JSON event" }
+        }
+        let normalized = agenttrace_core.normalization.normalize_and_redact(parsed) catch {
+            agenttrace_core.normalization.ValidationError { field, reason } => {
+                fail JsonlError { line: line_no, reason: "${field}: ${reason}" }
+            }
+        }
+        out.push(move normalized)
+    }
+    out
+}

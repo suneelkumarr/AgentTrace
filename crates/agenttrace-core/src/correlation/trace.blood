@@ -1,0 +1,78 @@
+namespace agenttrace_core.correlation
+
+pub fn dedup_events(events: Vec<agenttrace_core.parser.AgentEvent>) -> Vec<agenttrace_core.parser.AgentEvent> {
+    let seen: Map<str, bool> = Map.new()
+    let out: Vec<agenttrace_core.parser.AgentEvent> = Vec.with_capacity(events.len())
+    for ev in events {
+        let eid = ev.event_id.clone()
+        if seen.get_cloned(eid) is .Some(_) {
+            continue
+        }
+        seen.insert(eid, true)
+        out.push(ev.clone())
+    }
+    out
+}
+
+pub fn correlate_by_trace(events: Vec<agenttrace_core.parser.AgentEvent>) -> Map<str, Vec<agenttrace_core.parser.AgentEvent>> {
+    let unique = dedup_events(events)
+    let grouped: Map<str, Vec<agenttrace_core.parser.AgentEvent>> = Map.new()
+    for ev in unique {
+        let tid = ev.trace_id.clone()
+        if grouped.get_cloned(tid) is .Some(list) {
+            list.push(ev.clone())
+            grouped.insert(tid, move list)
+        } else {
+            let list: Vec<agenttrace_core.parser.AgentEvent> = []
+            list.push(ev.clone())
+            grouped.insert(tid, move list)
+        }
+    }
+    grouped
+}
+
+pub fn find_orphan_span_ids(events: Vec<agenttrace_core.parser.AgentEvent>) -> Vec<str> {
+    let present: Map<str, bool> = Map.new()
+    for ev in events {
+        present.insert(ev.span_id.clone(), true)
+    }
+    let orphans: Vec<str> = []
+    for ev in events {
+        if ev.parent_span_id is .Some(pid) {
+            if present.get_cloned(pid) is .None {
+                orphans.push(pid.clone())
+            }
+        }
+    }
+    orphans
+}
+
+pub fn detect_span_cycles(events: Vec<agenttrace_core.parser.AgentEvent>) -> Vec<str> {
+    let parent_map: Map<str, str> = Map.new()
+    for ev in events {
+        if ev.parent_span_id is .Some(pid) {
+            parent_map.insert(ev.span_id.clone(), pid.clone())
+        }
+    }
+
+    let cyclic: Vec<str> = []
+    for (start_span, _) in parent_map.entries() {
+        let seen: Map<str, bool> = Map.new()
+        let curr = start_span.clone()
+        let steps: u64 = 0
+        while steps <= parent_map.len() {
+            if seen.get_cloned(curr) is .Some(_) {
+                cyclic.push(start_span.clone())
+                break
+            }
+            seen.insert(curr.clone(), true)
+            if parent_map.get_cloned(curr) is .Some(next_parent) {
+                curr = next_parent
+            } else {
+                break
+            }
+            steps += 1
+        }
+    }
+    cyclic
+}

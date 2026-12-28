@@ -1,0 +1,56 @@
+# AgentTrace Roadmap
+
+Development is divided into four releases, starting with local-first core observability and expanding into coding-agent forensics, performance intelligence, and ecosystem integrations.
+
+See [8-Week Development Roadmap](docs/development/8-week-roadmap.md) and [AGENTTRACE_8_WEEK_ROADMAP.md](docs/development/AGENTTRACE_8_WEEK_ROADMAP.md).
+
+## Current Status
+
+- **Current week:** Week 8 (Release `v0.1.0` readiness)
+- **Current milestone:** Release `v0.1.0` MVP
+- **Pinned Blood version:** `0.0.25`
+- **Gate status:** `PASS` (Blood core `36/36` tests, `0` lint findings; Dashboard `tsc` + `4/4` Vitest + `vite build`)
+
+---
+
+## Release 0.1 — Core Observability (Built)
+
+| Feature | Description |
+|---|---|
+| Trace ingestion | Receive agent events (`POST /v1/events`, `/v1/events/jsonl`, `/v1/traces`) |
+| Event parser | Parse JSONL and structured events |
+| Trace correlation | Group events into sessions & traces, detect orphans & cycles |
+| Span tree | Parent-child execution relationships |
+| Timeline | Visualize chronological events in Span Waterfall |
+| Error tracking | Identify and categorize failed operations |
+| Local storage | Persist trace history in SQLite (`bsqlite`) with versioned migrations |
+| CLI | `init`, `serve`, `import`, `inspect`, `export`, `sessions`, `overview`, `analyze`, `compare`, `prune`, `doctor`, `version` |
+
+## Release 0.2 — Coding Agent Intelligence
+
+- Claude Code session importer *(v1 JSONL importer implemented)*
+- Codex session importer *(v1 JSONL importer implemented)*
+- OpenCode integration *(v1 JSONL importer implemented)*
+- Terminal command tracking *(implemented)*
+- File change tracking *(implemented)*
+- Repeated command detection *(implemented)*
+- Session comparison *(implemented)*
+- Execution replay *(planned)*
+
+> **Implementation note:** Implement each importer against documented event formats rather than assuming every coding agent exposes identical telemetry.
+
+## Release 0.3 — Performance Intelligence
+
+- LLM latency breakdown & tool execution latency *(latency summary implemented)*
+- Token usage tracking & cost estimation with configurable, dated model pricing *(implemented in core)*
+- Retry analysis, bottleneck detection, execution anomaly detection, performance comparisons *(core heuristics implemented)*
+
+## Release 0.4 — Advanced Capabilities
+
+- OpenTelemetry ingestion
+- Python SDK & Node.js SDK
+- Multi-agent visualization
+- MCP server for querying traces
+- Exportable debugging reports
+- Plugin architecture
+- Optional remote team collaboration

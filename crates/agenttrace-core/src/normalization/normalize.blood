@@ -1,0 +1,130 @@
+namespace agenttrace_core.normalization
+
+pub struct ValidationError {
+    pub field: str
+    pub reason: str
+}
+
+fn ascii_lower(s: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            buf.push_byte(b + 32)
+        } else {
+            buf.push_byte(b)
+        }
+    }
+    buf.to_str() ?? s
+}
+
+pub fn is_canonical_event_type(event_type: str) -> bool {
+    match event_type {
+        "session.started" => true
+        "session.completed" => true
+        "session.interrupted" => true
+        "agent.started" => true
+        "agent.completed" => true
+        "llm.request" => true
+        "llm.response" => true
+        "tool.started" => true
+        "tool.completed" => true
+        "tool.failed" => true
+        "file.created" => true
+        "file.modified" => true
+        "file.deleted" => true
+        "command.executed" => true
+        "span.started" => true
+        "span.completed" => true
+        "span.failed" => true
+        "exception.raised" => true
+        "annotation.created" => true
+        _ => false
+    }
+}
+
+pub fn is_utc_timestamp(ts: str) -> bool {
+    let t = ts.trim()
+    if t.len() < 20 {
+        return false
+    }
+    t.ends_with("Z") || t.ends_with("+00:00")
+}
+
+pub fn redact_attribute(key: str, value: str) -> str {
+    let k = ascii_lower(key)
+    if k.contains("key")
+        || k.contains("token")
+        || k.contains("secret")
+        || k.contains("password")
+        || k.contains("auth")
+        || k.contains("cookie")
+        || k.contains("credential")
+        || k.contains("env")
+    {
+        return "[REDACTED]"
+    }
+    if value.contains("sk-")
+        || value.contains("ghp_")
+        || value.contains("gho_")
+        || value.contains("Bearer ")
+        || value.contains("AKIA")
+        || value.contains("-----BEGIN ")
+    {
+        return "[REDACTED]"
+    }
+    value.clone()
+}
+
+pub fn normalize_and_redact(ev: agenttrace_core.parser.AgentEvent) -> agenttrace_core.parser.AgentEvent fails { ValidationError } {
+    if ev.event_id.trim().is_empty() {
+        fail ValidationError { field: "event_id", reason: "must not be empty" }
+    }
+    if ev.project_id.trim().is_empty() {
+        fail ValidationError { field: "project_id", reason: "must not be empty" }
+    }
+    if ev.session_id.trim().is_empty() {
+        fail ValidationError { field: "session_id", reason: "must not be empty" }
+    }
+    if ev.trace_id.trim().is_empty() {
+        fail ValidationError { field: "trace_id", reason: "must not be empty" }
+    }
+    if ev.span_id.trim().is_empty() {
+        fail ValidationError { field: "span_id", reason: "must not be empty" }
+    }
+    if !is_canonical_event_type(ev.event_type) {
+        fail ValidationError { field: "event_type", reason: "unsupported canonical event_type" }
+    }
+    if !is_utc_timestamp(ev.timestamp) {
+        fail ValidationError { field: "timestamp", reason: "must be UTC RFC3339 timestamp" }
+    }
+
+    let version = if ev.schema_version is .Some(v) {
+        if v.trim().is_empty() { "1.0" } else { v.clone() }
+    } else {
+        "1.0"
+    }
+
+    let redacted_attrs: Option<Map<str, str>> = if ev.attributes is .Some(attrs) {
+        let out: Map<str, str> = Map.new()
+        for (k, v) in attrs.entries() {
+            out.insert(k.clone(), redact_attribute(k, v))
+        }
+        .Some(move out)
+    } else {
+        .None
+    }
+
+    agenttrace_core.parser.AgentEvent {
+        schema_version: .Some(version),
+        event_id: ev.event_id.clone(),
+        project_id: ev.project_id.clone(),
+        session_id: ev.session_id.clone(),
+        trace_id: ev.trace_id.clone(),
+        span_id: ev.span_id.clone(),
+        parent_span_id: ev.parent_span_id.clone(),
+        event_type: ev.event_type.clone(),
+        timestamp: ev.timestamp.clone(),
+        attributes: move redacted_attrs,
+    }
+}

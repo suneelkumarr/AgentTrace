@@ -1,0 +1,95 @@
+namespace agenttrace_core
+
+test "migrations_are_idempotent" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_w3_mig")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "mig.db")
+
+        agenttrace_core.storage.init_database(db_path)?
+        agenttrace_core.storage.init_database(db_path)?
+
+        let sessions = agenttrace_core.query.list_sessions(db_path, .None, 10, 0)?
+        assert sessions.len() == 0
+    }
+}
+
+test "completed_session_never_reverts_to_active" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_w3_mono")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "mono.db")
+
+        let completed_ev = agenttrace_core.parser.parse_event("""
+            {"event_id":"evt_done","project_id":"p1","session_id":"s_mono","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"session.completed","timestamp":"2026-12-27T10:05:00Z"}
+            """)?
+        let late_start_ev = agenttrace_core.parser.parse_event("""
+            {"event_id":"evt_late","project_id":"p1","session_id":"s_mono","trace_id":"t1","span_id":"sp2","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-27T10:00:00Z"}
+            """)?
+
+        let _ = agenttrace_core.storage.persist_events(db_path, [move completed_ev])?
+        let _ = agenttrace_core.storage.persist_events(db_path, [move late_start_ev])?
+
+        let sessions = agenttrace_core.query.list_sessions(db_path, .Some("p1"), 10, 0)?
+        assert sessions.len() == 1
+        assert sessions[0].id == "s_mono"
+        assert sessions[0].status == "completed"
+    }
+}
+
+test "list_traces_filtering_and_pagination" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_w3_page")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "page.db")
+
+        let jsonl = """
+            {"event_id":"e1","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:01Z"}
+            {"event_id":"e2","project_id":"p1","session_id":"s1","trace_id":"t2","span_id":"sp2","parent_span_id":null,"event_type":"tool.failed","timestamp":"2026-12-27T10:00:02Z"}
+            {"event_id":"e3","project_id":"p1","session_id":"s2","trace_id":"t3","span_id":"sp3","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:03Z"}
+            """
+        let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
+        let _ = agenttrace_core.storage.persist_events(db_path, events)?
+
+        let s1_traces = agenttrace_core.query.list_traces(db_path, .Some("s1"), .None, 10, 0)?
+        assert s1_traces.len() == 2
+
+        let err_traces = agenttrace_core.query.list_traces(db_path, .None, .Some("error"), 10, 0)?
+        assert err_traces.len() == 1
+        assert err_traces[0].id == "t2"
+
+        let page1 = agenttrace_core.query.list_traces(db_path, .None, .None, 2, 0)?
+        let page2 = agenttrace_core.query.list_traces(db_path, .None, .None, 2, 2)?
+        assert page1.len() == 2
+        assert page2.len() == 1
+    }
+}
+
+test "get_trace_detail_returns_spans_and_ordered_events" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_w3_detail")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "detail.db")
+
+        let jsonl = """
+            {"event_id":"ed2","project_id":"p1","session_id":"s1","trace_id":"td1","span_id":"sp2","parent_span_id":"sp1","event_type":"tool.completed","timestamp":"2026-12-27T10:00:05Z"}
+            {"event_id":"ed1","project_id":"p1","session_id":"s1","trace_id":"td1","span_id":"sp1","parent_span_id":null,"event_type":"agent.started","timestamp":"2026-12-27T10:00:01Z"}
+            """
+        let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
+        let _ = agenttrace_core.storage.persist_events(db_path, events)?
+
+        let missing = agenttrace_core.query.get_trace_detail(db_path, "nonexistent")?
+        assert missing is .None
+
+        let found = agenttrace_core.query.get_trace_detail(db_path, "td1")?
+        if found is .Some(detail) {
+            assert detail.trace.id == "td1"
+            assert detail.spans.len() == 2
+            assert detail.events.len() == 2
+            assert detail.events[0].id == "ed1"
+            assert detail.events[1].id == "ed2"
+        } else {
+            assert false
+        }
+    }
+}

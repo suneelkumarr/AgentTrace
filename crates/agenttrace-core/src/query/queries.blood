@@ -1,0 +1,281 @@
+namespace agenttrace_core.query
+
+@derive(std.Json)
+pub struct ProjectSummary {
+    pub id: str
+    pub name: str
+}
+
+@derive(std.Json)
+pub struct SessionSummary {
+    pub id: str
+    pub project_id: str
+    pub started_at: str
+    pub status: str
+}
+
+@derive(std.Json)
+pub struct TraceSummary {
+    pub id: str
+    pub session_id: str
+    pub status: str
+    pub started_at: str
+}
+
+@derive(std.Json)
+pub struct SpanRecord {
+    pub id: str
+    pub trace_id: str
+    pub parent_id: Option<str>
+    pub name: str
+    pub status: str
+    pub started_at: str
+}
+
+@derive(std.Json)
+pub struct EventRecord {
+    pub id: str
+    pub schema_version: str
+    pub project_id: str
+    pub session_id: str
+    pub trace_id: str
+    pub span_id: str
+    pub parent_span_id: Option<str>
+    pub event_type: str
+    pub timestamp: str
+    pub ingested_at: str
+    pub attributes_json: str
+}
+
+@derive(std.Json)
+pub struct TraceDetail {
+    pub trace: TraceSummary
+    pub spans: Vec<SpanRecord>
+    pub events: Vec<EventRecord>
+}
+
+@derive(std.Json)
+pub struct SessionDetail {
+    pub session: SessionSummary
+    pub traces: Vec<TraceSummary>
+}
+
+fn clamp_limit(limit: u64) -> i64 {
+    if limit == 0 {
+        return 50
+    }
+    if limit > 500 {
+        return 500
+    }
+    limit.to_i64()
+}
+
+fn cell_str(rows: bsqlite.RowSet, row: u64, col: u64) -> str {
+    if rows.cell(row, col) is .Some(val) {
+        val.as_str() ?? ""
+    } else {
+        ""
+    }
+}
+
+fn cell_opt_str(rows: bsqlite.RowSet, row: u64, col: u64) -> Option<str> {
+    if rows.cell(row, col) is .Some(val) {
+        if val.is_null() {
+            .None
+        } else {
+            val.as_str()
+        }
+    } else {
+        .None
+    }
+}
+
+pub fn list_sessions(db_path: str, project_id: Option<str>, limit: u64, offset: u64) -> Vec<SessionSummary> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+
+    let lim = clamp_limit(limit)
+    let off = offset.to_i64()
+    let rows = if project_id is .Some(pid) {
+        db.query_params(
+            "SELECT id, project_id, started_at, status FROM sessions WHERE project_id = ? ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.text(pid), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+    } else {
+        db.query_params(
+            "SELECT id, project_id, started_at, status FROM sessions ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+    }
+
+    let out: Vec<SessionSummary> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        out.push(SessionSummary {
+            id: cell_str(rows, i, 0),
+            project_id: cell_str(rows, i, 1),
+            started_at: cell_str(rows, i, 2),
+            status: cell_str(rows, i, 3),
+        })
+    }
+    bsqlite.Database.close(move db)
+    out
+}
+
+pub fn list_traces(db_path: str, session_id: Option<str>, status: Option<str>, limit: u64, offset: u64) -> Vec<TraceSummary> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+
+    let lim = clamp_limit(limit)
+    let off = offset.to_i64()
+    let rows = match (session_id, status) {
+        (.Some(sid), .Some(st)) => db.query_params(
+            "SELECT id, session_id, status, started_at FROM traces WHERE session_id = ? AND status = ? ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(st), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+        (.Some(sid), .None) => db.query_params(
+            "SELECT id, session_id, status, started_at FROM traces WHERE session_id = ? ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+        (.None, .Some(st)) => db.query_params(
+            "SELECT id, session_id, status, started_at FROM traces WHERE status = ? ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.text(st), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+        (.None, .None) => db.query_params(
+            "SELECT id, session_id, status, started_at FROM traces ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+    }
+
+    let out: Vec<TraceSummary> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        out.push(TraceSummary {
+            id: cell_str(rows, i, 0),
+            session_id: cell_str(rows, i, 1),
+            status: cell_str(rows, i, 2),
+            started_at: cell_str(rows, i, 3),
+        })
+    }
+    bsqlite.Database.close(move db)
+    out
+}
+
+pub fn get_trace_detail(db_path: str, trace_id: str) -> Option<TraceDetail> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+
+    let trace_rows = db.query_params(
+        "SELECT id, session_id, status, started_at FROM traces WHERE id = ?",
+        [bsqlite.OwnedVal.text(trace_id)],
+    )?
+    if trace_rows.len() == 0 {
+        bsqlite.Database.close(move db)
+        return .None
+    }
+    let trace = TraceSummary {
+        id: cell_str(trace_rows, 0, 0),
+        session_id: cell_str(trace_rows, 0, 1),
+        status: cell_str(trace_rows, 0, 2),
+        started_at: cell_str(trace_rows, 0, 3),
+    }
+
+    let span_rows = db.query_params(
+        "SELECT id, trace_id, parent_id, name, status, started_at FROM spans WHERE trace_id = ? ORDER BY started_at ASC",
+        [bsqlite.OwnedVal.text(trace_id)],
+    )?
+    let spans: Vec<SpanRecord> = Vec.with_capacity(span_rows.len())
+    for i in 0..span_rows.len() {
+        spans.push(SpanRecord {
+            id: cell_str(span_rows, i, 0),
+            trace_id: cell_str(span_rows, i, 1),
+            parent_id: cell_opt_str(span_rows, i, 2),
+            name: cell_str(span_rows, i, 3),
+            status: cell_str(span_rows, i, 4),
+            started_at: cell_str(span_rows, i, 5),
+        })
+    }
+
+    let event_rows = db.query_params(
+        "SELECT id, schema_version, project_id, session_id, trace_id, span_id, parent_span_id, event_type, timestamp, ingested_at, attributes_json FROM events WHERE trace_id = ? ORDER BY timestamp ASC",
+        [bsqlite.OwnedVal.text(trace_id)],
+    )?
+    let events: Vec<EventRecord> = Vec.with_capacity(event_rows.len())
+    for i in 0..event_rows.len() {
+        events.push(EventRecord {
+            id: cell_str(event_rows, i, 0),
+            schema_version: cell_str(event_rows, i, 1),
+            project_id: cell_str(event_rows, i, 2),
+            session_id: cell_str(event_rows, i, 3),
+            trace_id: cell_str(event_rows, i, 4),
+            span_id: cell_str(event_rows, i, 5),
+            parent_span_id: cell_opt_str(event_rows, i, 6),
+            event_type: cell_str(event_rows, i, 7),
+            timestamp: cell_str(event_rows, i, 8),
+            ingested_at: cell_str(event_rows, i, 9),
+            attributes_json: cell_str(event_rows, i, 10),
+        })
+    }
+
+    bsqlite.Database.close(move db)
+    .Some(TraceDetail {
+        trace: move trace,
+        spans: move spans,
+        events: move events,
+    })
+}
+
+pub fn list_projects(db_path: str, limit: u64, offset: u64) -> Vec<ProjectSummary> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+    let lim = clamp_limit(limit)
+    let off = offset.to_i64()
+    let rows = db.query_params(
+        "SELECT id, name FROM projects ORDER BY id ASC LIMIT ? OFFSET ?",
+        [bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+    )?
+    let out: Vec<ProjectSummary> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        out.push(ProjectSummary {
+            id: cell_str(rows, i, 0),
+            name: cell_str(rows, i, 1),
+        })
+    }
+    bsqlite.Database.close(move db)
+    out
+}
+
+pub fn get_session_detail(db_path: str, session_id: str) -> Option<SessionDetail> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+    let s_rows = db.query_params(
+        "SELECT id, project_id, started_at, status FROM sessions WHERE id = ?",
+        [bsqlite.OwnedVal.text(session_id)],
+    )?
+    if s_rows.len() == 0 {
+        bsqlite.Database.close(move db)
+        return .None
+    }
+    let session = SessionSummary {
+        id: cell_str(s_rows, 0, 0),
+        project_id: cell_str(s_rows, 0, 1),
+        started_at: cell_str(s_rows, 0, 2),
+        status: cell_str(s_rows, 0, 3),
+    }
+    let t_rows = db.query_params(
+        "SELECT id, session_id, status, started_at FROM traces WHERE session_id = ? ORDER BY started_at DESC",
+        [bsqlite.OwnedVal.text(session_id)],
+    )?
+    let traces: Vec<TraceSummary> = Vec.with_capacity(t_rows.len())
+    for i in 0..t_rows.len() {
+        traces.push(TraceSummary {
+            id: cell_str(t_rows, i, 0),
+            session_id: cell_str(t_rows, i, 1),
+            status: cell_str(t_rows, i, 2),
+            started_at: cell_str(t_rows, i, 3),
+        })
+    }
+    bsqlite.Database.close(move db)
+    .Some(SessionDetail {
+        session: move session,
+        traces: move traces,
+    })
+}

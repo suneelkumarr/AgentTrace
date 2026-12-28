@@ -1,0 +1,108 @@
+namespace agenttrace_core.ingestion.claude_code
+
+@derive(std.Json)
+pub struct ClaudeCodeRecord {
+    pub sessionId: str
+    pub uuid: str
+    pub parentUuid: Option<str>
+    pub r#type: str
+    pub timestamp: str
+    pub projectId: Option<str>
+    pub toolName: Option<str>
+    pub command: Option<str>
+    pub filePath: Option<str>
+    pub isError: Option<bool>
+    pub apiKey: Option<str>
+}
+
+pub struct ImportError {
+    pub line: u64
+    pub reason: str
+}
+
+fn map_event_type(rec: ClaudeCodeRecord) -> str {
+    if rec.isError ?? false {
+        return "tool.failed"
+    }
+    match rec.r#type {
+        "user" => "agent.started"
+        "assistant" => "llm.response"
+        "system" => "session.started"
+        "tool_use" => {
+            let tool = rec.toolName ?? ""
+            match tool {
+                "Bash" => "command.executed"
+                "Write" => "file.created"
+                "Edit" => "file.modified"
+                "MultiEdit" => "file.modified"
+                _ => "tool.started"
+            }
+        }
+        "tool_result" => {
+            let tool = rec.toolName ?? ""
+            match tool {
+                "Bash" => "command.executed"
+                "Write" => "file.created"
+                "Edit" => "file.modified"
+                "MultiEdit" => "file.modified"
+                _ => "tool.completed"
+            }
+        }
+        _ => "span.completed"
+    }
+}
+
+pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { ImportError } {
+    let out: Vec<agenttrace_core.parser.AgentEvent> = []
+    let line_no: u64 = 0
+    for line in raw.lines() {
+        line_no += 1
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        if out.len() >= max_lines {
+            fail ImportError { line: line_no, reason: "exceeded max_lines limit" }
+        }
+        let rec = std.json.decode<ClaudeCodeRecord>(trimmed) catch {
+            std.json.Bad { .. } => fail ImportError { line: line_no, reason: "malformed Claude Code JSONL record" }
+        }
+
+        let attrs: Map<str, str> = Map.new()
+        attrs.insert("source", "claude-code")
+        attrs.insert("source_format", "claude-code-jsonl-v1")
+        if rec.toolName is .Some(t) {
+            attrs.insert("tool_name", t.clone())
+        }
+        if rec.command is .Some(cmd) {
+            attrs.insert("command", cmd.clone())
+        }
+        if rec.filePath is .Some(fp) {
+            attrs.insert("file_path", fp.clone())
+        }
+        if rec.apiKey is .Some(k) {
+            attrs.insert("api_key", k.clone())
+        }
+
+        let ev_type = map_event_type(rec)
+        let ev = agenttrace_core.parser.AgentEvent {
+            schema_version: .Some("1.0"),
+            event_id: rec.uuid.clone(),
+            project_id: rec.projectId ?? "claude-code-local",
+            session_id: rec.sessionId.clone(),
+            trace_id: rec.sessionId.clone(),
+            span_id: rec.uuid.clone(),
+            parent_span_id: rec.parentUuid.clone(),
+            event_type: ev_type,
+            timestamp: rec.timestamp.clone(),
+            attributes: .Some(move attrs),
+        }
+        let normalized = agenttrace_core.normalization.normalize_and_redact(ev) catch {
+            agenttrace_core.normalization.ValidationError { field, reason } => {
+                fail ImportError { line: line_no, reason: "${field}: ${reason}" }
+            }
+        }
+        out.push(move normalized)
+    }
+    out
+}

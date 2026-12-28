@@ -1,0 +1,49 @@
+name: AgentTrace CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  core:
+    name: Blood Core (agenttrace-core)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld curl libsqlite3-dev
+      - name: Install Blood 0.0.25
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check, Lint, Test, and Build
+        working-directory: crates/agenttrace-core
+        run: |
+          blood check
+          blood lint
+          blood test
+          blood build agenttrace_core.main --release -o /tmp/agenttrace-core
+
+  dashboard:
+    name: Web Dashboard
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install dependencies
+        run: npm ci || npm install
+      - name: Typecheck, Test, and Build
+        run: |
+          npm run typecheck
+          npm test
+          npm run build

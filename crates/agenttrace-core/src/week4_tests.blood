@@ -1,0 +1,59 @@
+namespace agenttrace_core
+
+test "overview_metrics_empty_and_populated" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_w4_metrics")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "metrics.db")
+
+        agenttrace_core.storage.init_database(db_path)?
+        let empty = agenttrace_core.analytics.get_overview_metrics(db_path)?
+        assert empty.total_projects == 0
+        assert empty.total_sessions == 0
+        assert empty.total_traces == 0
+        assert empty.error_traces == 0
+        assert empty.total_spans == 0
+        assert empty.total_events == 0
+
+        let jsonl = """
+            {"event_id":"m1","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:01Z"}
+            {"event_id":"m2","project_id":"p1","session_id":"s1","trace_id":"t2","span_id":"sp2","parent_span_id":null,"event_type":"tool.failed","timestamp":"2026-12-27T10:00:02Z"}
+            """
+        let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
+        let _ = agenttrace_core.storage.persist_events(db_path, events)?
+
+        let populated = agenttrace_core.analytics.get_overview_metrics(db_path)?
+        assert populated.total_projects == 1
+        assert populated.total_sessions == 1
+        assert populated.total_traces == 2
+        assert populated.error_traces == 1
+        assert populated.total_spans == 2
+        assert populated.total_events == 2
+    }
+}
+
+test "cli_import_inspect_sessions_overview_and_errors" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_w4_cli")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "cli.db")
+        let jsonl_path = std.path.join(tmp.path(), "session.jsonl")
+        let missing_path = std.path.join(tmp.path(), "does_not_exist.jsonl")
+
+        let jsonl = """
+            {"event_id":"c1","project_id":"p1","session_id":"s_cli","trace_id":"t_cli","span_id":"sp1","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-27T10:00:00Z"}
+            {"event_id":"c2","project_id":"p1","session_id":"s_cli","trace_id":"t_cli","span_id":"sp2","parent_span_id":"sp1","event_type":"command.executed","timestamp":"2026-12-27T10:00:01Z","attributes":{"command":"blood test"}}
+            """
+        std.sys.write_text(jsonl_path, jsonl)?
+
+        assert run_cli(["--help"]) == 0
+        assert run_cli(["unknown_cmd"]) == 2
+        assert run_cli(["serve", "--port", "0", "--db", db_path.clone()]) == 2
+        assert run_cli(["import", missing_path, "--db", db_path.clone()]) == 1
+        assert run_cli(["import", jsonl_path, "--db", db_path.clone()]) == 0
+        assert run_cli(["inspect", "t_cli", "--db", db_path.clone()]) == 0
+        assert run_cli(["inspect", "missing_trace", "--db", db_path.clone()]) == 1
+        assert run_cli(["sessions", "--db", db_path.clone(), "--limit", "10"]) == 0
+        assert run_cli(["overview", "--db", db_path]) == 0
+    }
+}

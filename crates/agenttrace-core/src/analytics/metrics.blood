@@ -1,0 +1,47 @@
+namespace agenttrace_core.analytics
+
+@derive(std.Json, Copy)
+pub struct OverviewMetrics {
+    pub total_projects: u64
+    pub total_sessions: u64
+    pub total_traces: u64
+    pub error_traces: u64
+    pub total_spans: u64
+    pub total_events: u64
+}
+
+fn query_count(mut db: bsqlite.Database, sql: str) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query(sql)?
+    if rows.len() > 0 {
+        if rows.cell(0, 0) is .Some(val) {
+            let n = val.as_i64() ?? 0
+            if n < 0 { 0 } else { n.to_u64() }
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+pub fn get_overview_metrics(db_path: str) -> OverviewMetrics needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+
+    let total_projects = query_count(mut db, "SELECT COUNT(*) FROM projects")?
+    let total_sessions = query_count(mut db, "SELECT COUNT(*) FROM sessions")?
+    let total_traces = query_count(mut db, "SELECT COUNT(*) FROM traces")?
+    let error_traces = query_count(mut db, "SELECT COUNT(*) FROM traces WHERE status = 'error'")?
+    let total_spans = query_count(mut db, "SELECT COUNT(*) FROM spans")?
+    let total_events = query_count(mut db, "SELECT COUNT(*) FROM events")?
+
+    bsqlite.Database.close(move db)
+    OverviewMetrics {
+        total_projects: total_projects,
+        total_sessions: total_sessions,
+        total_traces: total_traces,
+        error_traces: error_traces,
+        total_spans: total_spans,
+        total_events: total_events,
+    }
+}

@@ -1,0 +1,85 @@
+namespace agenttrace_core.anomaly
+
+@derive(std.Json)
+pub struct RepeatedCommand {
+    pub command: str
+    pub count: u64
+}
+
+@derive(std.Json)
+pub struct FailureCategoryCount {
+    pub category: str
+    pub count: u64
+}
+
+@derive(std.Json)
+pub struct SessionAnomalies {
+    pub session_id: str
+    pub total_events: u64
+    pub error_count: u64
+    pub repeated_commands: Vec<RepeatedCommand>
+    pub failure_categories: Vec<FailureCategoryCount>
+}
+
+pub fn analyze_session_anomalies(
+    session_id: str,
+    events: Vec<agenttrace_core.query.EventRecord>,
+) -> SessionAnomalies {
+    let cmd_counts: Map<str, u64> = Map.new()
+    let fail_counts: Map<str, u64> = Map.new()
+    let error_count: u64 = 0
+
+    for ev in events {
+        let is_err = ev.event_type == "tool.failed"
+            || ev.event_type == "span.failed"
+            || ev.event_type == "exception.raised"
+        if is_err {
+            error_count += 1
+            let cat = match ev.event_type {
+                "tool.failed" => "tool_error"
+                "span.failed" => "span_error"
+                "exception.raised" => "exception"
+                _ => "other_error"
+            }
+            let prev = fail_counts.get_cloned(cat) ?? 0
+            fail_counts.insert(cat, prev + 1)
+        }
+
+        let attrs = std.json.decode<Map<str, str>>(ev.attributes_json) catch {
+            std.json.Bad { .. } => Map.new()
+        }
+        if attrs.get_view("command") is .Some(cmd) {
+            let trimmed = cmd.trim()
+            if !trimmed.is_empty() {
+                let prev = cmd_counts.get_cloned(trimmed) ?? 0
+                cmd_counts.insert(trimmed.clone(), prev + 1)
+            }
+        }
+    }
+
+    let repeated: Vec<RepeatedCommand> = []
+    for (cmd, cnt) in cmd_counts.entries() {
+        if cnt > 1 {
+            repeated.push(RepeatedCommand {
+                command: cmd.clone(),
+                count: cnt,
+            })
+        }
+    }
+
+    let categories: Vec<FailureCategoryCount> = []
+    for (cat, cnt) in fail_counts.entries() {
+        categories.push(FailureCategoryCount {
+            category: cat.clone(),
+            count: cnt,
+        })
+    }
+
+    SessionAnomalies {
+        session_id: session_id.clone(),
+        total_events: events.len(),
+        error_count: error_count,
+        repeated_commands: move repeated,
+        failure_categories: move categories,
+    }
+}

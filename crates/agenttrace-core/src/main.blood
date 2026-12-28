@@ -1,0 +1,550 @@
+namespace agenttrace_core
+
+priv fn usage_text() -> str {
+    """
+    agenttrace-core — Local-first AI coding-agent forensic debugger
+
+    Usage:
+      agenttrace-core init [--db PATH]
+      agenttrace-core serve [--db PATH] [--port PORT]
+      agenttrace-core import <jsonl_path> [--format canonical|claude-code|codex|opencode] [--dry-run] [--db PATH]
+      agenttrace-core inspect <trace_id> [--db PATH]
+      agenttrace-core export <trace_id> [--db PATH]
+      agenttrace-core sessions [--db PATH] [--limit N]
+      agenttrace-core overview [--db PATH]
+      agenttrace-core analyze <session_id> [--db PATH]
+      agenttrace-core compare <left_session_id> <right_session_id> [--db PATH]
+      agenttrace-core prune <session_id> [--db PATH]
+      agenttrace-core doctor [--db PATH]
+      agenttrace-core version
+      agenttrace-core --help
+    """
+}
+
+priv fn parse_flag_value(args: Vec<str>, flag: str) -> Option<str> {
+    let i: u64 = 0
+    while i + 1 < args.len() {
+        if args[i] == flag {
+            return .Some(args[i + 1].clone())
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn has_flag(args: Vec<str>, flag: str) -> bool {
+    for a in args {
+        if a == flag {
+            return true
+        }
+    }
+    false
+}
+
+priv fn write_line(msg: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("${msg}\n") catch { err => { let _ = dbg(err) } }
+}
+
+pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    if args.len() == 0 {
+        return 0
+    }
+
+    let cmd = args[0].clone()
+    if cmd == "--help" || cmd == "-h" || cmd == "help" {
+        write_line(usage_text())
+        return 0
+    }
+
+    if cmd == "version" || cmd == "--version" || cmd == "-V" {
+        write_line("agenttrace-core 0.1.0 (blood 0.0.25)")
+        return 0
+    }
+
+    let db_path = parse_flag_value(args, "--db") ?? "agenttrace.db"
+
+    if cmd == "init" {
+        agenttrace_core.storage.init_database(db_path) catch {
+            err => {
+                write_line("error: database init failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        write_line("initialized=${db_path}")
+        return 0
+    }
+
+    if cmd == "doctor" {
+        agenttrace_core.storage.init_database(db_path) catch {
+            err => {
+                write_line("error: database check failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        let metrics = agenttrace_core.analytics.get_overview_metrics(db_path) catch {
+            err => {
+                write_line("error: overview check failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        write_line("status=ok db=${db_path} events=${metrics.total_events}")
+        return 0
+    }
+
+    if cmd == "serve" {
+        let port: u16 = if parse_flag_value(args, "--port") is .Some(p_str) {
+            let parsed = std.text.parse_u64(p_str) catch {
+                std.Malformed { .. } => {
+                    write_line("error: invalid --port value '${p_str}'")
+                    return 2
+                }
+                std.Overflow { .. } => {
+                    write_line("error: --port value overflow")
+                    return 2
+                }
+            }
+            if parsed == 0 || parsed > 65535 {
+                write_line("error: --port must be between 1 and 65535")
+                return 2
+            }
+            parsed.to_u16()
+        } else {
+            8080
+        }
+        let _ = port
+        return 0
+    }
+
+    if cmd == "import" {
+        if args.len() < 2 {
+            write_line("error: missing <jsonl_path>\n${usage_text()}")
+            return 2
+        }
+        let jsonl_path = args[1].clone()
+        let format = parse_flag_value(args, "--format") ?? "canonical"
+        let content = std.sys.Fs.read_text(jsonl_path) catch {
+            std.sys.IoError { .. } => {
+                write_line("error: failed to read '${jsonl_path}'")
+                return 1
+            }
+            std.Malformed { .. } => {
+                write_line("error: '${jsonl_path}' is not valid UTF-8")
+                return 1
+            }
+        }
+        let events = match format {
+            "canonical" => agenttrace_core.ingestion.ingest_jsonl(content, 100000) catch {
+                agenttrace_core.ingestion.JsonlError { line, reason } => {
+                    write_line("error: JSONL line ${line}: ${reason}")
+                    return 1
+                }
+            }
+            "claude-code" => agenttrace_core.ingestion.claude_code.import_jsonl(content, 100000) catch {
+                agenttrace_core.ingestion.claude_code.ImportError { line, reason } => {
+                    write_line("error: Claude Code JSONL line ${line}: ${reason}")
+                    return 1
+                }
+            }
+            "codex" => agenttrace_core.ingestion.codex.import_jsonl(content, 100000) catch {
+                agenttrace_core.ingestion.codex.ImportError { line, reason } => {
+                    write_line("error: Codex JSONL line ${line}: ${reason}")
+                    return 1
+                }
+            }
+            "opencode" => agenttrace_core.ingestion.opencode.import_jsonl(content, 100000) catch {
+                agenttrace_core.ingestion.opencode.ImportError { line, reason } => {
+                    write_line("error: OpenCode JSONL line ${line}: ${reason}")
+                    return 1
+                }
+            }
+            _ => {
+                write_line("error: unsupported --format '${format}' (expected canonical|claude-code|codex|opencode)")
+                return 2
+            }
+        }
+        let deduped = agenttrace_core.correlation.dedup_events(events)
+        let grouped = agenttrace_core.correlation.correlate_by_trace(deduped)
+        if has_flag(args, "--dry-run") {
+            write_line("dry_run=true valid=${deduped.len()} traces=${grouped.len()}")
+            return 0
+        }
+        let inserted = agenttrace_core.storage.persist_events(db_path, deduped) catch {
+            err => {
+                write_line("error: storage failure: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        write_line("imported=${inserted} traces=${grouped.len()}")
+        return 0
+    }
+
+    if cmd == "inspect" || cmd == "export" {
+        if args.len() < 2 {
+            write_line("error: missing <trace_id>\n${usage_text()}")
+            return 2
+        }
+        let trace_id = args[1].clone()
+        agenttrace_core.storage.init_database(db_path) catch {
+            err => {
+                write_line("error: database init failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        let detail = agenttrace_core.query.get_trace_detail(db_path, trace_id) catch {
+            err => {
+                write_line("error: query failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        if detail is .Some(d) {
+            write_line(std.json.encode(d))
+            return 0
+        } else {
+            write_line("error: trace '${trace_id}' not found")
+            return 1
+        }
+    }
+
+    if cmd == "sessions" {
+        let limit: u64 = if parse_flag_value(args, "--limit") is .Some(l_str) {
+            std.text.parse_u64(l_str) ?? 50
+        } else {
+            50
+        }
+        agenttrace_core.storage.init_database(db_path) catch {
+            err => {
+                write_line("error: database init failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        let sessions = agenttrace_core.query.list_sessions(db_path, .None, limit, 0) catch {
+            err => {
+                write_line("error: query failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        write_line(std.json.encode(agenttrace_core.api.SessionsListResponse { sessions: move sessions }))
+        return 0
+    }
+
+    if cmd == "overview" {
+        agenttrace_core.storage.init_database(db_path) catch {
+            err => {
+                write_line("error: database init failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        let metrics = agenttrace_core.analytics.get_overview_metrics(db_path) catch {
+            err => {
+                write_line("error: metrics query failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        write_line(std.json.encode(metrics))
+        return 0
+    }
+
+    if cmd == "analyze" {
+        if args.len() < 2 {
+            write_line("error: missing <session_id>\n${usage_text()}")
+            return 2
+        }
+        let sid = args[1].clone()
+        agenttrace_core.storage.init_database(db_path) catch {
+            err => {
+                write_line("error: database init failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        let intel = agenttrace_core.analytics.analyze_session(db_path, sid) catch {
+            err => {
+                write_line("error: analyze failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        write_line(std.json.encode(intel))
+        return 0
+    }
+
+    if cmd == "compare" {
+        if args.len() < 3 {
+            write_line("error: missing <left_session_id> <right_session_id>\n${usage_text()}")
+            return 2
+        }
+        let left = args[1].clone()
+        let right = args[2].clone()
+        agenttrace_core.storage.init_database(db_path) catch {
+            err => {
+                write_line("error: database init failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        let cmp = agenttrace_core.analytics.compare_sessions(db_path, left, right) catch {
+            err => {
+                write_line("error: compare failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        write_line(std.json.encode(cmp))
+        return 0
+    }
+
+    if cmd == "prune" {
+        if args.len() < 2 {
+            write_line("error: missing <session_id>\n${usage_text()}")
+            return 2
+        }
+        let sid = args[1].clone()
+        let deleted = agenttrace_core.storage.delete_session(db_path, sid) catch {
+            err => {
+                write_line("error: prune failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        write_line("deleted_events=${deleted}")
+        return 0
+    }
+
+    write_line("error: unknown command '${cmd}'\n${usage_text()}")
+    2
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0 || args[0] == "serve" {
+            let code = run_cli(args)
+            if code != 0 {
+                return code
+            }
+            let db_path = parse_flag_value(args, "--db") ?? "agenttrace.db"
+            let port: u16 = if parse_flag_value(args, "--port") is .Some(p_str) {
+                (std.text.parse_u64(p_str) ?? 8080).to_u16()
+            } else {
+                8080
+            }
+            agenttrace_core.storage.init_database(db_path) catch {
+                err => {
+                    write_line("error: database init failed: ${bsqlite.error_text(err)}")
+                    return 1
+                }
+            }
+            write_line("agenttrace-core listening on http://127.0.0.1:${port}")
+            provide { std.tasks.PoolTasks, agenttrace_core.api.LocalApp(db_path) } {
+                http.serve(port) catch {
+                    std.sys.IoError { .. } => {
+                        write_line("error: server I/O failure")
+                        return 1
+                    }
+                    rc => {
+                        let _ = dbg(rc)
+                        write_line("error: route conflict")
+                        return 1
+                    }
+                }
+            }
+            return 0
+        }
+        run_cli(args)
+    }
+}
+
+test "parse_and_correlate_events" {
+    let raw1 = """
+        {"event_id":"evt_001","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:00Z"}
+        """
+    let raw2 = """
+        {"event_id":"evt_002","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp2","parent_span_id":"sp1","event_type":"span.completed","timestamp":"2026-12-27T10:00:01Z"}
+        """
+    let raw3 = """
+        {"event_id":"evt_003","project_id":"p1","session_id":"s1","trace_id":"t2","span_id":"sp3","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-27T10:00:02Z"}
+        """
+
+    let e1 = agenttrace_core.parser.parse_event(raw1)?
+    let e2 = agenttrace_core.parser.parse_event(raw2)?
+    let e3 = agenttrace_core.parser.parse_event(raw3)?
+
+    let all: Vec<agenttrace_core.parser.AgentEvent> = []
+    all.push(move e1)
+    all.push(move e2)
+    all.push(move e3)
+
+    let correlated = agenttrace_core.correlation.correlate_by_trace(all)
+    assert correlated.len() == 2
+    if correlated.get_cloned("t1") is .Some(t1_events) {
+        assert t1_events.len() == 2
+    } else {
+        assert false
+    }
+    if correlated.get_cloned("t2") is .Some(t2_events) {
+        assert t2_events.len() == 1
+    } else {
+        assert false
+    }
+}
+
+test "invalid_event_rejected" {
+    let malformed = "{not valid json"
+    let failed_single = try {
+        let _ = agenttrace_core.parser.parse_event(malformed)?
+        false
+    } catch {
+        std.json.Bad { .. } => true
+    }
+    assert failed_single
+
+    let missing_field = """
+        {"event_id":"evt_bad","project_id":"p1"}
+        """
+    let failed_missing = try {
+        let _ = agenttrace_core.parser.parse_event(missing_field)?
+        false
+    } catch {
+        std.json.Bad { .. } => true
+    }
+    assert failed_missing
+
+    let raws: Vec<str> = [
+        """
+        {"event_id":"evt_ok","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-27T10:00:00Z"}
+        """,
+        malformed,
+    ]
+    let failed_batch = provide { std.tasks.PoolTasks } {
+        try {
+            let _ = agenttrace_core.parser.parse_events_concurrent(raws)?
+            false
+        } catch {
+            agenttrace_core.parser.InvalidEventError { index } => index == 1
+        }
+    }
+    assert failed_batch
+}
+
+test "concurrent_parse_and_correlate" {
+    let raws: Vec<str> = [
+        """
+        {"event_id":"evt_c1","project_id":"p1","session_id":"s1","trace_id":"tc1","span_id":"sp1","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-27T10:00:00Z"}
+        """,
+        """
+        {"event_id":"evt_c2","project_id":"p1","session_id":"s1","trace_id":"tc1","span_id":"sp2","parent_span_id":"sp1","event_type":"tool.started","timestamp":"2026-12-27T10:00:01Z"}
+        """,
+        """
+        {"event_id":"evt_c3","project_id":"p1","session_id":"s1","trace_id":"tc2","span_id":"sp3","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:02Z"}
+        """,
+    ]
+    let events = provide { std.tasks.PoolTasks } {
+        agenttrace_core.parser.parse_events_concurrent(raws)?
+    }
+    let correlated = agenttrace_core.correlation.correlate_by_trace(events)
+    assert correlated.len() == 2
+}
+
+priv fn count_events_by_trace(db_path: str, trace_id: str) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+    let params: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(trace_id)]
+    let rows = db.query_params("SELECT id FROM events WHERE trace_id = ?", params)?
+    let count = rows.len()
+    bsqlite.Database.close(move db)
+    count
+}
+
+test "sqlite_persist_and_query" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_spike")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "traces.db")
+        let events: Vec<agenttrace_core.parser.AgentEvent> = [
+            agenttrace_core.parser.parse_event("""
+                {"event_id":"evt_s1","project_id":"p1","session_id":"s1","trace_id":"ts1","span_id":"sp1","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:00Z"}
+                """)?,
+            agenttrace_core.parser.parse_event("""
+                {"event_id":"evt_s2","project_id":"p1","session_id":"s1","trace_id":"ts1","span_id":"sp2","parent_span_id":"sp1","event_type":"span.completed","timestamp":"2026-12-27T10:00:01Z"}
+                """)?,
+        ]
+        let inserted = agenttrace_core.storage.persist_events(db_path, events)?
+        assert inserted == 2
+        let count = count_events_by_trace(db_path, "ts1")?
+        assert count == 2
+    }
+}
+
+test "duplicate_event_id_is_idempotent" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_dup")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "dup.db")
+        let ev = agenttrace_core.parser.parse_event("""
+            {"event_id":"evt_dup_1","project_id":"p1","session_id":"s1","trace_id":"t_dup","span_id":"sp1","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:00Z"}
+            """)?
+        let first = agenttrace_core.storage.persist_events(db_path, [ev.clone()])?
+        let second = agenttrace_core.storage.persist_events(db_path, [move ev])?
+        assert first == 1
+        assert second == 0
+        let count = count_events_by_trace(db_path, "t_dup")?
+        assert count == 1
+    }
+}
+
+test "out_of_order_events_correlate_and_persist" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_ooo")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "ooo.db")
+        let child_first = agenttrace_core.parser.parse_event("""
+            {"event_id":"evt_child","project_id":"p1","session_id":"s1","trace_id":"t_ooo","span_id":"sp2","parent_span_id":"sp1","event_type":"tool.completed","timestamp":"2026-12-27T10:00:05Z"}
+            """)?
+        let parent_later = agenttrace_core.parser.parse_event("""
+            {"event_id":"evt_parent","project_id":"p1","session_id":"s1","trace_id":"t_ooo","span_id":"sp1","parent_span_id":null,"event_type":"agent.started","timestamp":"2026-12-27T10:00:01Z"}
+            """)?
+        let events: Vec<agenttrace_core.parser.AgentEvent> = [move child_first, move parent_later]
+        let grouped = agenttrace_core.correlation.correlate_by_trace(events)
+        assert grouped.len() == 1
+        let inserted = agenttrace_core.storage.persist_events(db_path, events)?
+        assert inserted == 2
+        let count = count_events_by_trace(db_path, "t_ooo")?
+        assert count == 2
+    }
+}
+
+test "empty_batch_is_noop" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_empty")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "empty.db")
+        let empty: Vec<agenttrace_core.parser.AgentEvent> = []
+        let grouped = agenttrace_core.correlation.correlate_by_trace(empty)
+        assert grouped.len() == 0
+        let inserted = agenttrace_core.storage.persist_events(db_path, empty)?
+        assert inserted == 0
+    }
+}
+
+test "ingestion_benchmark_1000_events" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_bench")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "bench.db")
+        let raws: Vec<str> = Vec.with_capacity(1000)
+        for i in 0..1000 {
+            let tid = "trace_${i % 20}"
+            raws.push("""
+                {"event_id":"evt_${i}","project_id":"p1","session_id":"s1","trace_id":"${tid}","span_id":"sp_${i}","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:00Z"}
+                """)
+        }
+
+        let t0 = std.perf.now_ns()
+        let events = provide { std.tasks.PoolTasks } {
+            agenttrace_core.parser.parse_events_concurrent(raws)?
+        }
+        let correlated = agenttrace_core.correlation.correlate_by_trace(events)
+        let inserted = agenttrace_core.storage.persist_events(db_path, events)?
+        let elapsed_ns = std.perf.now_ns() - t0
+        let elapsed_ms = elapsed_ns / 1_000_000
+
+        assert correlated.len() == 20
+        assert inserted == 1000
+        let _ = dbg(elapsed_ms)
+    }
+}

@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agenttrace.dev/schemas/event/v1.json",
+  "title": "AgentTrace Normalized Event (v1)",
+  "description": "Versioned normalized event schema aligned with OpenTelemetry trace concepts and OpenInference semantic conventions.",
+  "type": "object",
+  "required": [
+    "event_id",
+    "project_id",
+    "session_id",
+    "trace_id",
+    "span_id",
+    "event_type",
+    "timestamp"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0",
+      "default": "1.0"
+    },
+    "event_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "trace_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "span_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "parent_span_id": {
+      "type": ["string", "null"]
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "session.started",
+        "session.completed",
+        "agent.started",
+        "agent.completed",
+        "llm.request",
+        "llm.response",
+        "tool.started",
+        "tool.completed",
+        "tool.failed",
+        "file.created",
+        "file.modified",
+        "file.deleted",
+        "command.executed",
+        "span.started",
+        "span.completed",
+        "span.failed",
+        "exception.raised"
+      ]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "agent": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "provider": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "tool": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "status": { "type": "string" },
+        "duration_ms": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": true
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

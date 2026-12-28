@@ -1,0 +1,107 @@
+import type {
+  HealthResponse,
+  OverviewMetrics,
+  ProjectSummary,
+  SessionIntelligence,
+  SessionSummary,
+  TraceDetail,
+  TraceSummary,
+} from '../types/trace';
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function requestJson<T>(path: string): Promise<T> {
+  const res = await fetch(path);
+  if (!res.ok) {
+    let code = 'http_error';
+    let message = `Request failed with status ${res.status}`;
+    try {
+      const body = (await res.json()) as { code?: string; message?: string };
+      if (body.code) code = body.code;
+      if (body.message) message = body.message;
+    } catch {
+      // Non-JSON error response; keep status message
+    }
+    throw new ApiClientError(res.status, code, message);
+  }
+  return (await res.json()) as T;
+}
+
+export function fetchHealth(): Promise<HealthResponse> {
+  return requestJson<HealthResponse>('/v1/health');
+}
+
+export function fetchOverview(): Promise<OverviewMetrics> {
+  return requestJson<OverviewMetrics>('/v1/metrics/overview');
+}
+
+export async function fetchSessions(params?: {
+  project_id?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<SessionSummary[]> {
+  const query = new URLSearchParams();
+  if (params?.project_id) query.set('project_id', params.project_id);
+  if (params?.limit !== undefined) query.set('limit', String(params.limit));
+  if (params?.offset !== undefined) query.set('offset', String(params.offset));
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  const data = await requestJson<{ sessions: SessionSummary[] }>(`/v1/sessions${suffix}`);
+  return data.sessions;
+}
+
+export async function fetchTraces(params?: {
+  session_id?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<TraceSummary[]> {
+  const query = new URLSearchParams();
+  if (params?.session_id) query.set('session_id', params.session_id);
+  if (params?.status) query.set('status', params.status);
+  if (params?.limit !== undefined) query.set('limit', String(params.limit));
+  if (params?.offset !== undefined) query.set('offset', String(params.offset));
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  const data = await requestJson<{ traces: TraceSummary[] }>(`/v1/traces${suffix}`);
+  return data.traces;
+}
+
+export function fetchTraceDetail(traceId: string): Promise<TraceDetail> {
+  return requestJson<TraceDetail>(`/v1/traces/${encodeURIComponent(traceId)}`);
+}
+
+export async function fetchProjects(limit = 50, offset = 0): Promise<ProjectSummary[]> {
+  const data = await requestJson<{ projects: ProjectSummary[] }>(
+    `/v1/projects?limit=${limit}&offset=${offset}`,
+  );
+  return data.projects;
+}
+
+export function fetchSessionIntelligence(sessionId: string): Promise<SessionIntelligence> {
+  return requestJson<SessionIntelligence>(
+    `/v1/sessions/${encodeURIComponent(sessionId)}/intelligence`,
+  );
+}
+
+export async function deleteSession(sessionId: string): Promise<number> {
+  const res = await fetch(`/v1/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    throw new ApiClientError(res.status, 'delete_failed', `Failed to delete session (${res.status})`);
+  }
+  const data = (await res.json()) as { deleted_events: number };
+  return data.deleted_events;
+}
+
+export function getExportTraceUrl(traceId: string): string {
+  return `/v1/export/${encodeURIComponent(traceId)}`;
+}

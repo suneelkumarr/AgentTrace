@@ -1,0 +1,21 @@
+services:
+  core:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.core
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - agenttrace_data:/data
+
+  dashboard:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.dashboard
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      - core
+
+volumes:
+  agenttrace_data:

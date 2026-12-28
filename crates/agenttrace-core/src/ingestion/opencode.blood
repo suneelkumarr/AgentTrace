@@ -1,0 +1,100 @@
+namespace agenttrace_core.ingestion.opencode
+
+@derive(std.Json)
+pub struct OpenCodeRecord {
+    pub part_id: str
+    pub session_id: str
+    pub parent_id: Option<str>
+    pub kind: str
+    pub created_at: str
+    pub project_id: Option<str>
+    pub tool: Option<str>
+    pub status: Option<str>
+    pub command: Option<str>
+    pub file_path: Option<str>
+    pub secret: Option<str>
+}
+
+pub struct ImportError {
+    pub line: u64
+    pub reason: str
+}
+
+fn map_event_type(rec: OpenCodeRecord) -> str {
+    let st = rec.status ?? "ok"
+    if st == "error" || rec.kind == "error" {
+        return if rec.kind == "error" { "exception.raised" } else { "tool.failed" }
+    }
+    match rec.kind {
+        "session_start" => "session.started"
+        "session_end" => "session.completed"
+        "message" => "llm.response"
+        "patch" => "file.modified"
+        "tool" => {
+            let t = rec.tool ?? ""
+            match t {
+                "bash" => "command.executed"
+                "write" => "file.created"
+                "edit" => "file.modified"
+                "delete" => "file.deleted"
+                _ => "tool.completed"
+            }
+        }
+        _ => "span.completed"
+    }
+}
+
+pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { ImportError } {
+    let out: Vec<agenttrace_core.parser.AgentEvent> = []
+    let line_no: u64 = 0
+    for line in raw.lines() {
+        line_no += 1
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        if out.len() >= max_lines {
+            fail ImportError { line: line_no, reason: "exceeded max_lines limit" }
+        }
+        let rec = std.json.decode<OpenCodeRecord>(trimmed) catch {
+            std.json.Bad { .. } => fail ImportError { line: line_no, reason: "malformed OpenCode JSONL record" }
+        }
+
+        let attrs: Map<str, str> = Map.new()
+        attrs.insert("source", "opencode")
+        attrs.insert("source_format", "opencode-jsonl-v1")
+        if rec.tool is .Some(t) {
+            attrs.insert("tool_name", t.clone())
+        }
+        if rec.command is .Some(cmd) {
+            attrs.insert("command", cmd.clone())
+        }
+        if rec.file_path is .Some(fp) {
+            attrs.insert("file_path", fp.clone())
+        }
+        if rec.secret is .Some(sec) {
+            attrs.insert("secret", sec.clone())
+        }
+
+        let ev_type = map_event_type(rec)
+        let ev = agenttrace_core.parser.AgentEvent {
+            schema_version: .Some("1.0"),
+            event_id: rec.part_id.clone(),
+            project_id: rec.project_id ?? "opencode-local",
+            session_id: rec.session_id.clone(),
+            trace_id: rec.session_id.clone(),
+            span_id: rec.part_id.clone(),
+            parent_span_id: rec.parent_id.clone(),
+            event_type: ev_type,
+            timestamp: rec.created_at.clone(),
+            attributes: .Some(move attrs),
+        }
+        let normalized = agenttrace_core.normalization.normalize_and_redact(ev) catch {
+            agenttrace_core.normalization.ValidationError { field, reason } => {
+                fail ImportError { line: line_no, reason: "${field}: ${reason}" }
+            }
+        }
+        out.push(move normalized)
+    }
+    out
+}

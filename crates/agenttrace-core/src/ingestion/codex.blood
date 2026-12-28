@@ -1,0 +1,99 @@
+namespace agenttrace_core.ingestion.codex
+
+@derive(std.Json)
+pub struct CodexRecord {
+    pub id: str
+    pub session_id: str
+    pub parent_id: Option<str>
+    pub r#type: str
+    pub timestamp: str
+    pub project_id: Option<str>
+    pub command: Option<str>
+    pub exit_code: Option<i64>
+    pub file_path: Option<str>
+    pub action: Option<str>
+    pub token: Option<str>
+}
+
+pub struct ImportError {
+    pub line: u64
+    pub reason: str
+}
+
+fn map_event_type(rec: CodexRecord) -> str {
+    match rec.r#type {
+        "session.start" => "session.started"
+        "session.end" => "session.completed"
+        "turn.started" => "agent.started"
+        "turn.completed" => "agent.completed"
+        "exec_command" => {
+            let code = rec.exit_code ?? 0
+            if code != 0 { "tool.failed" } else { "command.executed" }
+        }
+        "file_change" => {
+            let act = rec.action ?? "modify"
+            match act {
+                "create" => "file.created"
+                "delete" => "file.deleted"
+                _ => "file.modified"
+            }
+        }
+        "error" => "exception.raised"
+        _ => "tool.completed"
+    }
+}
+
+pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { ImportError } {
+    let out: Vec<agenttrace_core.parser.AgentEvent> = []
+    let line_no: u64 = 0
+    for line in raw.lines() {
+        line_no += 1
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        if out.len() >= max_lines {
+            fail ImportError { line: line_no, reason: "exceeded max_lines limit" }
+        }
+        let rec = std.json.decode<CodexRecord>(trimmed) catch {
+            std.json.Bad { .. } => fail ImportError { line: line_no, reason: "malformed Codex JSONL record" }
+        }
+
+        let attrs: Map<str, str> = Map.new()
+        attrs.insert("source", "codex")
+        attrs.insert("source_format", "codex-jsonl-v1")
+        if rec.command is .Some(cmd) {
+            attrs.insert("command", cmd.clone())
+        }
+        if rec.file_path is .Some(fp) {
+            attrs.insert("file_path", fp.clone())
+        }
+        if rec.exit_code is .Some(code) {
+            attrs.insert("exit_code", "${code}")
+        }
+        if rec.token is .Some(tok) {
+            attrs.insert("token", tok.clone())
+        }
+
+        let ev_type = map_event_type(rec)
+        let ev = agenttrace_core.parser.AgentEvent {
+            schema_version: .Some("1.0"),
+            event_id: rec.id.clone(),
+            project_id: rec.project_id ?? "codex-local",
+            session_id: rec.session_id.clone(),
+            trace_id: rec.session_id.clone(),
+            span_id: rec.id.clone(),
+            parent_span_id: rec.parent_id.clone(),
+            event_type: ev_type,
+            timestamp: rec.timestamp.clone(),
+            attributes: .Some(move attrs),
+        }
+        let normalized = agenttrace_core.normalization.normalize_and_redact(ev) catch {
+            agenttrace_core.normalization.ValidationError { field, reason } => {
+                fail ImportError { line: line_no, reason: "${field}: ${reason}" }
+            }
+        }
+        out.push(move normalized)
+    }
+    out
+}

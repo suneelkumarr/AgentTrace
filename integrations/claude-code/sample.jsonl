@@ -1,0 +1,4 @@
+{"sessionId":"cc_demo_01","uuid":"cc_u1","parentUuid":null,"type":"system","timestamp":"2026-12-27T11:00:00Z","projectId":"demo-repo"}
+{"sessionId":"cc_demo_01","uuid":"cc_u2","parentUuid":"cc_u1","type":"user","timestamp":"2026-12-27T11:00:01Z","projectId":"demo-repo"}
+{"sessionId":"cc_demo_01","uuid":"cc_u3","parentUuid":"cc_u2","type":"tool_use","timestamp":"2026-12-27T11:00:02Z","projectId":"demo-repo","toolName":"Edit","filePath":"src/auth.ts"}
+{"sessionId":"cc_demo_01","uuid":"cc_u4","parentUuid":"cc_u2","type":"tool_result","timestamp":"2026-12-27T11:00:04Z","projectId":"demo-repo","toolName":"Bash","command":"npm test"}

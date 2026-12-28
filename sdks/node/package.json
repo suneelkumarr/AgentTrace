@@ -1,0 +1,14 @@
+{
+  "name": "@agenttrace/sdk",
+  "version": "0.1.0",
+  "description": "Local-first Node.js SDK for AgentTrace",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "Apache-2.0"
+}

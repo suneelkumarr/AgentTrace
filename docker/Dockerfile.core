@@ -1,0 +1,22 @@
+FROM ubuntu:24.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    clang lld curl ca-certificates libsqlite3-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh \
+    && sh install.sh \
+    && rm -f install.sh \
+    && ln -sf /root/.blood/bin/blood /usr/local/bin/blood
+
+WORKDIR /app
+COPY crates/agenttrace-core ./crates/agenttrace-core
+
+WORKDIR /app/crates/agenttrace-core
+RUN blood build agenttrace_core.main --release -o /usr/local/bin/agenttrace-core
+
+RUN mkdir -p /data
+EXPOSE 8080
+
+ENTRYPOINT ["agenttrace-core"]
+CMD ["serve", "--db", "/data/agenttrace.db", "--port", "8080"]
