@@ -13,6 +13,11 @@ All notable changes to AgentTrace will be documented in this file.
 - Added a live merged log and trace stream backed by `GET /v1/events`, with two-second polling, pause/resume, project/category/search filters, new-event highlighting, trace drill-down, and background refresh for overview, project, session, trace, and trace-detail views.
 - Added a complete live integration demo with multi-service Python and Node producers, integration snippets for SDK, HTTP, and JSONL ingestion, and guidance for IDs, attributes, redaction, and fail-open emission.
 - Improved the Live stream's stale-core error message so a missing `GET /v1/events` route explains that `agenttrace-core` needs to be rebuilt and restarted.
+- Settled the shared canonical event contract: typed nested `agent`, `llm`, `tool`, and `operation` metadata takes precedence over documented legacy attribute fallbacks, with per-field provenance recorded at ingestion.
+- Hardened analytics correctness: distinct failed operations are not double-counted, unknown command outcomes are explicit, unavailable latency/cost values are `null` instead of zero, and malformed or missing data is reported with confidence and coverage.
+- Added metric provenance and source-event references, latency percentiles and bottleneck share, repeated-command retry heuristics, and dashboard confidence/status indicators.
+- Added pricing-table validation, effective-date selection by `as_of_date`, ambiguous-price detection, and explicit unavailable-cost reasons.
+- Aligned Claude Code, Codex, OpenCode, OpenTelemetry, Python SDK, and Node SDK producers/importers with the canonical operation-status contract, including failed commands remaining `command.executed` with `operation_status = "error"`.
 
 ## [0.1.0] — 2026-12-28
 

@@ -13,6 +13,11 @@ pub struct CodexRecord {
     pub file_path: Option<str>
     pub action: Option<str>
     pub token: Option<str>
+    pub duration_ms: Option<u64>
+    pub model: Option<str>
+    pub input_tokens: Option<u64>
+    pub output_tokens: Option<u64>
+    pub status: Option<str>
 }
 
 pub struct ImportError {
@@ -26,10 +31,7 @@ fn map_event_type(rec: CodexRecord) -> str {
         "session.end" => "session.completed"
         "turn.started" => "agent.started"
         "turn.completed" => "agent.completed"
-        "exec_command" => {
-            let code = rec.exit_code ?? 0
-            if code != 0 { "tool.failed" } else { "command.executed" }
-        }
+        "exec_command" => "command.executed"
         "file_change" => {
             let act = rec.action ?? "modify"
             match act {
@@ -62,6 +64,8 @@ pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.Agen
         let attrs: Map<str, str> = Map.new()
         attrs.insert("source", "codex")
         attrs.insert("source_format", "codex-jsonl-v1")
+        attrs.insert("provider", "codex")
+        attrs.insert("agent_name", "Codex")
         if rec.command is .Some(cmd) {
             attrs.insert("command", cmd.clone())
         }
@@ -73,6 +77,23 @@ pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.Agen
         }
         if rec.token is .Some(tok) {
             attrs.insert("token", tok.clone())
+        }
+        if rec.duration_ms is .Some(duration_ms) {
+            attrs.insert("duration_ms", "${duration_ms}")
+        }
+        if rec.model is .Some(model) {
+            attrs.insert("model", model.clone())
+        }
+        if rec.input_tokens is .Some(input_tokens) {
+            attrs.insert("input_tokens", "${input_tokens}")
+        }
+        if rec.output_tokens is .Some(output_tokens) {
+            attrs.insert("output_tokens", "${output_tokens}")
+        }
+        if rec.status is .Some(status) {
+            attrs.insert("operation_status", status.clone())
+        } else if rec.exit_code is .Some(code) {
+            attrs.insert("operation_status", if code == 0 { "success" } else { "error" })
         }
 
         let ev_type = map_event_type(rec)

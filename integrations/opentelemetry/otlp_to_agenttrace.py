@@ -56,9 +56,30 @@ def convert_otlp_payload(
                     attrs["span_name"] = str(span["name"])
                 start_ns = span.get("startTimeUnixNano")
                 end_ns = span.get("endTimeUnixNano")
+                operation: dict[str, Any] = {
+                    "status": "error" if status_code == 2 else "success",
+                }
                 if start_ns is not None and end_ns is not None:
                     dur_ms = max(0, (int(end_ns) - int(start_ns)) // 1_000_000)
                     attrs["duration_ms"] = str(dur_ms)
+                    operation["duration_ms"] = dur_ms
+                llm: dict[str, Any] = {}
+                provider = attrs.get("gen_ai.system") or attrs.get("llm.provider")
+                model = attrs.get("gen_ai.response.model") or attrs.get("gen_ai.request.model") or attrs.get("llm.model_name")
+                if provider:
+                    llm["provider"] = provider
+                    operation["provider"] = provider
+                if model:
+                    llm["model"] = model
+                for canonical_key, aliases in (
+                    ("input_tokens", ("gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "prompt_tokens")),
+                    ("output_tokens", ("gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "completion_tokens")),
+                ):
+                    for alias in aliases:
+                        raw_value = attrs.get(alias)
+                        if raw_value is not None and raw_value.isdigit():
+                            llm[canonical_key] = int(raw_value)
+                            break
 
                 events.append(
                     {
@@ -71,6 +92,8 @@ def convert_otlp_payload(
                         "parent_span_id": parent,
                         "event_type": event_type,
                         "timestamp": _ns_to_utc_rfc3339(start_ns),
+                        "operation": operation,
+                        **({"llm": llm} if llm else {}),
                         "attributes": attrs,
                     }
                 )

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agenttrace.dev/schemas/event/v1.json",
   "title": "AgentTrace Normalized Event (v1)",
-  "description": "Versioned normalized event schema aligned with OpenTelemetry trace concepts and OpenInference semantic conventions.",
+  "description": "Versioned normalized event schema aligned with OpenTelemetry trace concepts and OpenInference semantic conventions. Nested canonical metadata takes precedence over legacy string attributes.",
   "type": "object",
   "required": [
     "event_id",
@@ -19,34 +19,18 @@
       "const": "1.0",
       "default": "1.0"
     },
-    "event_id": {
-      "type": "string",
-      "minLength": 1
-    },
-    "project_id": {
-      "type": "string",
-      "minLength": 1
-    },
-    "session_id": {
-      "type": "string",
-      "minLength": 1
-    },
-    "trace_id": {
-      "type": "string",
-      "minLength": 1
-    },
-    "span_id": {
-      "type": "string",
-      "minLength": 1
-    },
-    "parent_span_id": {
-      "type": ["string", "null"]
-    },
+    "event_id": { "type": "string", "minLength": 1 },
+    "project_id": { "type": "string", "minLength": 1 },
+    "session_id": { "type": "string", "minLength": 1 },
+    "trace_id": { "type": "string", "minLength": 1 },
+    "span_id": { "type": "string", "minLength": 1 },
+    "parent_span_id": { "type": ["string", "null"] },
     "event_type": {
       "type": "string",
       "enum": [
         "session.started",
         "session.completed",
+        "session.interrupted",
         "agent.started",
         "agent.completed",
         "llm.request",
@@ -61,33 +45,57 @@
         "span.started",
         "span.completed",
         "span.failed",
-        "exception.raised"
+        "exception.raised",
+        "annotation.created"
       ]
     },
-    "timestamp": {
-      "type": "string",
-      "format": "date-time"
-    },
+    "timestamp": { "type": "string", "format": "date-time" },
     "agent": {
       "type": "object",
       "properties": {
-        "name": { "type": "string" },
-        "provider": { "type": "string" }
+        "name": { "type": "string", "minLength": 1 },
+        "provider": { "type": "string", "minLength": 1 }
       },
-      "additionalProperties": true
+      "additionalProperties": false
+    },
+    "llm": {
+      "type": "object",
+      "properties": {
+        "provider": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "input_tokens": { "type": "integer", "minimum": 0 },
+        "output_tokens": { "type": "integer", "minimum": 0 },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "status": { "type": "string", "enum": ["running", "success", "error", "cancelled", "unknown"] }
+      },
+      "additionalProperties": false
     },
     "tool": {
       "type": "object",
       "properties": {
-        "name": { "type": "string" },
-        "status": { "type": "string" },
-        "duration_ms": { "type": "number", "minimum": 0 }
+        "name": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "enum": ["running", "success", "error", "cancelled", "unknown"] },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "command": { "type": "string", "minLength": 1 },
+        "exit_code": { "type": "integer" }
       },
-      "additionalProperties": true
+      "additionalProperties": false
+    },
+    "operation": {
+      "type": "object",
+      "properties": {
+        "provider": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "enum": ["running", "success", "error", "cancelled", "unknown"] },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "command": { "type": "string", "minLength": 1 },
+        "exit_code": { "type": "integer" }
+      },
+      "additionalProperties": false
     },
     "attributes": {
       "type": "object",
-      "additionalProperties": true
+      "description": "Legacy and producer-specific string attributes. Reserved canonical keys are compatibility fallbacks only; nested metadata wins.",
+      "additionalProperties": { "type": "string" }
     }
   },
   "additionalProperties": true

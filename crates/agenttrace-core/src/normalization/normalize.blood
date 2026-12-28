@@ -80,8 +80,241 @@ fn has_url_credentials(value: str) -> bool {
     false
 }
 
+fn is_unsigned_integer(value: str) -> bool {
+    let trimmed = value.trim()
+    if trimmed.is_empty() {
+        return false
+    }
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b < 48 || b > 57 {
+            return false
+        }
+    }
+    true
+}
+
+fn is_zero_integer(value: str) -> bool {
+    let trimmed = value.trim()
+    if trimmed.is_empty() {
+        return false
+    }
+    let start: u64 = if trimmed.byte(0) == 43 || trimmed.byte(0) == 45 { 1 } else { 0 }
+    if start >= trimmed.len() {
+        return false
+    }
+    for i in start..trimmed.len() {
+        if trimmed.byte(i) != 48 {
+            return false
+        }
+    }
+    true
+}
+
+fn is_nonzero_integer(value: str) -> bool {
+    let trimmed = value.trim()
+    if trimmed.is_empty() {
+        return false
+    }
+    let start: u64 = if trimmed.byte(0) == 43 || trimmed.byte(0) == 45 { 1 } else { 0 }
+    if start >= trimmed.len() {
+        return false
+    }
+    let saw_nonzero = false
+    for i in start..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b < 48 || b > 57 {
+            return false
+        }
+        if b != 48 {
+            saw_nonzero = true
+        }
+    }
+    saw_nonzero
+}
+
+fn copy_alias(mut attrs: Map<str, str>, canonical_key: str, alias_key: str, source_key: str) {
+    let canonical_missing = if attrs.get_view(canonical_key) is .Some(existing) {
+        existing.trim().is_empty()
+    } else {
+        true
+    }
+    if canonical_missing {
+        if attrs.get_view(alias_key) is .Some(value) {
+            let trimmed = value.trim()
+            if !trimmed.is_empty() {
+                attrs.insert(canonical_key.clone(), trimmed.clone())
+                attrs.insert(source_key.clone(), "attributes.${alias_key}")
+            }
+        }
+    }
+}
+
+fn set_source_if_present(mut attrs: Map<str, str>, key: str, source_key: str, source: str) {
+    if attrs.get_view(key) is .Some(value) {
+        if !value.trim().is_empty() && attrs.get_view(source_key) is .None {
+            attrs.insert(source_key.clone(), source.clone())
+        }
+    }
+}
+
+fn trim_attribute(mut attrs: Map<str, str>, key: str) {
+    if attrs.get_view(key) is .Some(value) {
+        let trimmed = value.trim().clone()
+        attrs.insert(key.clone(), trimmed)
+    }
+}
+
+fn lower_attribute(mut attrs: Map<str, str>, key: str) {
+    if attrs.get_view(key) is .Some(value) {
+        let lowered = ascii_lower(value.trim())
+        attrs.insert(key.clone(), lowered)
+    }
+}
+
+pub fn canonicalize_attributes(event_type: str, attrs: Map<str, str>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for (key, value) in attrs.entries() {
+        out.insert(key.clone(), value.clone())
+    }
+
+    // Compatibility aliases are consulted only when the canonical reserved
+    // attribute is absent or empty. Nested canonical metadata has already
+    // overwritten these attributes in the parser.
+    copy_alias(mut out, "duration_ms", "operation.duration_ms", "duration_ms_source")
+    copy_alias(mut out, "duration_ms", "tool.duration_ms", "duration_ms_source")
+    copy_alias(mut out, "duration_ms", "llm.duration_ms", "duration_ms_source")
+    copy_alias(mut out, "duration_ms", "elapsed_ms", "duration_ms_source")
+
+    copy_alias(mut out, "input_tokens", "gen_ai.usage.input_tokens", "input_tokens_source")
+    copy_alias(mut out, "input_tokens", "gen_ai.usage.prompt_tokens", "input_tokens_source")
+    copy_alias(mut out, "input_tokens", "prompt_tokens", "input_tokens_source")
+    copy_alias(mut out, "input_tokens", "input_token_count", "input_tokens_source")
+    copy_alias(mut out, "output_tokens", "gen_ai.usage.output_tokens", "output_tokens_source")
+    copy_alias(mut out, "output_tokens", "gen_ai.usage.completion_tokens", "output_tokens_source")
+    copy_alias(mut out, "output_tokens", "completion_tokens", "output_tokens_source")
+    copy_alias(mut out, "output_tokens", "output_token_count", "output_tokens_source")
+
+    copy_alias(mut out, "model", "gen_ai.response.model", "model_source")
+    copy_alias(mut out, "model", "gen_ai.request.model", "model_source")
+    copy_alias(mut out, "model", "llm.model_name", "model_source")
+    copy_alias(mut out, "model", "model_name", "model_source")
+
+    copy_alias(mut out, "provider", "gen_ai.system", "provider_source")
+    copy_alias(mut out, "provider", "llm.provider", "provider_source")
+    copy_alias(mut out, "provider", "provider_name", "provider_source")
+
+    copy_alias(mut out, "command", "operation.command", "command_source")
+    copy_alias(mut out, "command", "tool.command", "command_source")
+    copy_alias(mut out, "exit_code", "operation.exit_code", "exit_code_source")
+    copy_alias(mut out, "exit_code", "tool.exit_code", "exit_code_source")
+    copy_alias(mut out, "agent_name", "agent.name", "agent_name_source")
+    copy_alias(mut out, "tool_name", "tool.name", "tool_name_source")
+
+    copy_alias(mut out, "operation_status", "operation.status", "operation_status_source")
+    copy_alias(mut out, "operation_status", "tool.status", "operation_status_source")
+    copy_alias(mut out, "operation_status", "llm.status", "operation_status_source")
+    if event_type != "session.started" && event_type != "session.completed" && event_type != "session.interrupted" {
+        copy_alias(mut out, "operation_status", "status", "operation_status_source")
+    }
+
+    trim_attribute(mut out, "duration_ms")
+    trim_attribute(mut out, "input_tokens")
+    trim_attribute(mut out, "output_tokens")
+    trim_attribute(mut out, "model")
+    trim_attribute(mut out, "command")
+    trim_attribute(mut out, "exit_code")
+    trim_attribute(mut out, "agent_name")
+    trim_attribute(mut out, "tool_name")
+    lower_attribute(mut out, "provider")
+
+    let status_missing = if out.get_view("operation_status") is .Some(raw_status) {
+        raw_status.trim().is_empty()
+    } else {
+        true
+    }
+    if status_missing {
+        let derived_status = ""
+        let derived_source = ""
+        if out.get_view("exit_code") is .Some(exit_code) {
+            if is_nonzero_integer(exit_code) {
+                derived_status = "error"
+                derived_source = "attributes.exit_code"
+            } else if is_zero_integer(exit_code) {
+                derived_status = "success"
+                derived_source = "attributes.exit_code"
+            }
+        }
+        if derived_status.is_empty() {
+            derived_status = match event_type {
+                "tool.failed" => "error"
+                "span.failed" => "error"
+                "exception.raised" => "error"
+                "session.started" => "running"
+                "agent.started" => "running"
+                "llm.request" => "running"
+                "tool.started" => "running"
+                "span.started" => "running"
+                "session.completed" => "success"
+                "agent.completed" => "success"
+                "llm.response" => "success"
+                "tool.completed" => "success"
+                "file.created" => "success"
+                "file.modified" => "success"
+                "file.deleted" => "success"
+                "span.completed" => "success"
+                "annotation.created" => "success"
+                _ => ""
+            }
+            if !derived_status.is_empty() {
+                derived_source = "event_type"
+            }
+        }
+        if !derived_status.is_empty() {
+            out.insert("operation_status", derived_status)
+            out.insert("operation_status_source", derived_source)
+        }
+    } else if out.get_view("operation_status") is .Some(raw_status) {
+        let lowered = ascii_lower(raw_status.trim())
+        let normalized = if lowered == "ok" || lowered == "success" || lowered == "succeeded" || lowered == "completed" || lowered == "complete" {
+            "success"
+        } else if lowered == "error" || lowered == "failed" || lowered == "failure" {
+            "error"
+        } else if lowered == "started" || lowered == "in_progress" || lowered == "in-progress" {
+            "running"
+        } else if lowered == "canceled" {
+            "cancelled"
+        } else {
+            lowered
+        }
+        out.insert("operation_status", normalized)
+    }
+
+    set_source_if_present(mut out, "duration_ms", "duration_ms_source", "attributes.duration_ms")
+    set_source_if_present(mut out, "input_tokens", "input_tokens_source", "attributes.input_tokens")
+    set_source_if_present(mut out, "output_tokens", "output_tokens_source", "attributes.output_tokens")
+    set_source_if_present(mut out, "model", "model_source", "attributes.model")
+    set_source_if_present(mut out, "provider", "provider_source", "attributes.provider")
+    set_source_if_present(mut out, "command", "command_source", "attributes.command")
+    set_source_if_present(mut out, "exit_code", "exit_code_source", "attributes.exit_code")
+    set_source_if_present(mut out, "agent_name", "agent_name_source", "attributes.agent_name")
+    set_source_if_present(mut out, "tool_name", "tool_name_source", "attributes.tool_name")
+    set_source_if_present(mut out, "operation_status", "operation_status_source", "attributes.operation_status")
+
+    out
+}
+
 pub fn redact_attribute(key: str, value: str) -> str {
     let k = ascii_lower(key).replace("-", "_")
+    // Canonical token-usage fields are counts, not credentials. Only a
+    // plain unsigned integer may pass; anything else falls through to the
+    // generic token redaction below.
+    if (k == "input_tokens" || k == "output_tokens" || k == "total_tokens" || k == "prompt_tokens" || k == "completion_tokens") && is_unsigned_integer(value) {
+        return value.trim().clone()
+    }
+    if (k == "input_tokens_source" || k == "output_tokens_source") && (value == "llm.input_tokens" || value == "llm.output_tokens" || value == "attributes.input_tokens" || value == "attributes.output_tokens" || value == "attributes.prompt_tokens" || value == "attributes.completion_tokens" || value == "attributes.gen_ai.usage.input_tokens" || value == "attributes.gen_ai.usage.output_tokens" || value == "attributes.gen_ai.usage.prompt_tokens" || value == "attributes.gen_ai.usage.completion_tokens" || value == "attributes.input_token_count" || value == "attributes.output_token_count") {
+        return value.clone()
+    }
     if k.contains("key")
         || k.contains("token")
         || k.contains("secret")
@@ -217,15 +450,17 @@ pub fn normalize_and_redact(ev: agenttrace_core.parser.AgentEvent) -> agenttrace
         "1.0"
     }
 
-    let redacted_attrs: Option<Map<str, str>> = if ev.attributes is .Some(attrs) {
-        let out: Map<str, str> = Map.new()
-        for (k, v) in attrs.entries() {
-            out.insert(k.clone(), redact_attribute(k, v))
-        }
-        .Some(move out)
+    let raw_attrs: Map<str, str> = if ev.attributes is .Some(attrs) {
+        attrs
     } else {
-        .None
+        Map.new()
     }
+    let canonical_attrs = canonicalize_attributes(ev.event_type, raw_attrs)
+    let out: Map<str, str> = Map.new()
+    for (k, v) in canonical_attrs.entries() {
+        out.insert(k.clone(), redact_attribute(k, v))
+    }
+    let redacted_attrs: Option<Map<str, str>> = .Some(move out)
 
     agenttrace_core.parser.AgentEvent {
         schema_version: .Some(version),

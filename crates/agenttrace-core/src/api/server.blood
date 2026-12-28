@@ -57,6 +57,7 @@ pub struct CostEstimateRequest {
     pub input_tokens: u64
     pub output_tokens: u64
     pub pricing_table: Vec<agenttrace_core.analytics.ModelPrice>
+    pub as_of_date: Option<str>
 }
 
 fn hex_val(b: u8) -> Option<u8> {
@@ -335,12 +336,22 @@ pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, st
                 let body = req.json<CostEstimateRequest>() catch {
                     http.Answered { .. } => return http.Response.error_json(400, "invalid_json", "Invalid CostEstimateRequest JSON payload")
                 }
-                let est = agenttrace_core.analytics.estimate_cost(
-                    body.model,
-                    body.input_tokens,
-                    body.output_tokens,
-                    body.pricing_table,
-                )
+                let est = if body.as_of_date is .Some(_) {
+                    agenttrace_core.analytics.estimate_cost_as_of(
+                        body.model,
+                        body.input_tokens,
+                        body.output_tokens,
+                        body.pricing_table,
+                        body.as_of_date,
+                    )
+                } else {
+                    agenttrace_core.analytics.estimate_cost(
+                        body.model,
+                        body.input_tokens,
+                        body.output_tokens,
+                        body.pricing_table,
+                    )
+                }
                 http.Response.json(200, est)
             }
             13 => {

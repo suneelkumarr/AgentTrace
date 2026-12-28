@@ -11,19 +11,41 @@ pub struct ModelPrice {
 @derive(std.Json)
 pub struct CostEstimate {
     pub model: str
-    pub effective_date: str
+    pub effective_date: Option<str>
+    pub as_of_date: Option<str>
     pub input_tokens: u64
     pub output_tokens: u64
-    pub estimated_usd: f64
+    pub estimated_usd: Option<f64>
     pub pricing_available: bool
+    pub status: str
+    pub reason: str
+    pub invalid_pricing_rows: u64
+    pub matching_pricing_rows: u64
 }
 
-@derive(std.Json, Copy)
+@derive(std.Json)
 pub struct LatencySummary {
+    pub status: str
+    pub eligible_operations: u64
     pub timed_events: u64
-    pub total_duration_ms: u64
-    pub max_duration_ms: u64
-    pub avg_duration_ms: u64
+    pub missing_duration_events: u64
+    pub invalid_duration_events: u64
+    pub malformed_attribute_events: u64
+    pub coverage_percent: Option<f64>
+    pub total_duration_ms: Option<u64>
+    pub min_duration_ms: Option<u64>
+    pub max_duration_ms: Option<u64>
+    pub avg_duration_ms: Option<u64>
+    pub p50_duration_ms: Option<u64>
+    pub p90_duration_ms: Option<u64>
+    pub p95_duration_ms: Option<u64>
+    pub p99_duration_ms: Option<u64>
+    pub slowest_event_id: Option<str>
+    pub slowest_label: Option<str>
+    pub slowest_share_percent: Option<f64>
+    pub source_event_ids: Vec<str>
+    pub missing_event_ids: Vec<str>
+    pub invalid_event_ids: Vec<str>
 }
 
 @derive(std.Json)
@@ -34,8 +56,11 @@ pub struct SessionComparison {
     pub right_events: u64
     pub left_errors: u64
     pub right_errors: u64
+    pub left_unknown_outcomes: u64
+    pub right_unknown_outcomes: u64
     pub event_delta: i64
     pub error_delta: i64
+    pub unknown_outcome_delta: i64
 }
 
 @derive(std.Json)
@@ -44,69 +69,426 @@ pub struct SessionIntelligence {
     pub latency: LatencySummary
 }
 
+pub struct LatencyCandidate {
+    pub group_key: str
+    pub event_id: str
+    pub event_type: str
+    pub priority: u64
+    pub state: str
+    pub duration_ms: Option<u64>
+    pub label: str
+}
+
+fn digit_value(b: u8) -> Option<u64> {
+    if b >= 48 && b <= 57 { .Some((b - 48).to_u64()) } else { .None }
+}
+
+fn date_key(value: str) -> Option<u64> {
+    let trimmed = value.trim()
+    if trimmed.len() != 10 || trimmed.byte(4) != 45 || trimmed.byte(7) != 45 {
+        return .None
+    }
+    let year: u64 = 0
+    let month: u64 = 0
+    let day: u64 = 0
+    for i in 0..4 {
+        if digit_value(trimmed.byte(i)) is .Some(digit) {
+            year = year * 10 + digit
+        } else {
+            return .None
+        }
+    }
+    for i in 5..7 {
+        if digit_value(trimmed.byte(i)) is .Some(digit) {
+            month = month * 10 + digit
+        } else {
+            return .None
+        }
+    }
+    for i in 8..10 {
+        if digit_value(trimmed.byte(i)) is .Some(digit) {
+            day = day * 10 + digit
+        } else {
+            return .None
+        }
+    }
+    if year == 0 || month < 1 || month > 12 || day < 1 {
+        return .None
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let max_day = match month {
+        2 => if leap { 29 } else { 28 }
+        4 => 30
+        6 => 30
+        9 => 30
+        11 => 30
+        _ => 31
+    }
+    if day > max_day {
+        return .None
+    }
+    .Some(year * 10000 + month * 100 + day)
+}
+
+fn valid_price(price: ModelPrice) -> bool {
+    !price.model.trim().is_empty()
+        && date_key(price.effective_date) is .Some(_)
+        && price.input_per_1m_usd >= 0.0
+        && price.input_per_1m_usd <= 1000000000.0
+        && price.output_per_1m_usd >= 0.0
+        && price.output_per_1m_usd <= 1000000000.0
+}
+
+fn unavailable_estimate(
+    model: str,
+    as_of_date: Option<str>,
+    input_tokens: u64,
+    output_tokens: u64,
+    reason: str,
+    invalid_pricing_rows: u64,
+    matching_pricing_rows: u64,
+) -> CostEstimate {
+    CostEstimate {
+        model: model.clone(),
+        effective_date: .None,
+        as_of_date: as_of_date.clone(),
+        input_tokens: input_tokens,
+        output_tokens: output_tokens,
+        estimated_usd: .None,
+        pricing_available: false,
+        status: "unavailable",
+        reason: reason.clone(),
+        invalid_pricing_rows: invalid_pricing_rows,
+        matching_pricing_rows: matching_pricing_rows,
+    }
+}
+
+pub fn estimate_cost_as_of(
+    model: str,
+    input_tokens: u64,
+    output_tokens: u64,
+    pricing_table: Vec<ModelPrice>,
+    as_of_date: Option<str>,
+) -> CostEstimate {
+    let clean_model = model.trim().clone()
+    let clean_as_of: Option<str> = if as_of_date is .Some(raw) {
+        let trimmed = raw.trim()
+        if trimmed.is_empty() { .None } else { .Some(trimmed.clone()) }
+    } else {
+        .None
+    }
+    let invalid_pricing_rows: u64 = 0
+    let matching: Vec<ModelPrice> = []
+    for price in pricing_table {
+        if valid_price(price) {
+            if price.model.trim() == clean_model {
+                matching.push(price.clone())
+            }
+        } else {
+            invalid_pricing_rows += 1
+        }
+    }
+    if clean_model.is_empty() {
+        return unavailable_estimate(clean_model, clean_as_of, input_tokens, output_tokens, "invalid_model", invalid_pricing_rows, matching.len())
+    }
+    let as_of_key: Option<u64> = if clean_as_of is .Some(raw_date) {
+        date_key(raw_date)
+    } else {
+        .None
+    }
+    if clean_as_of is .Some(_) && as_of_key is .None {
+        return unavailable_estimate(clean_model, clean_as_of, input_tokens, output_tokens, "invalid_as_of_date", invalid_pricing_rows, matching.len())
+    }
+    if matching.len() == 0 {
+        return unavailable_estimate(clean_model, clean_as_of, input_tokens, output_tokens, "model_not_in_pricing_table", invalid_pricing_rows, 0)
+    }
+
+    let best_key: Option<u64> = .None
+    for price in matching {
+        if date_key(price.effective_date) is .Some(key) {
+            let eligible = if as_of_key is .Some(limit) { key <= limit } else { true }
+            if eligible {
+                if best_key is .Some(current) {
+                    if key > current {
+                        best_key = .Some(key)
+                    }
+                } else {
+                    best_key = .Some(key)
+                }
+            }
+        }
+    }
+    if best_key is .None {
+        return unavailable_estimate(clean_model, clean_as_of, input_tokens, output_tokens, "no_price_effective_on_or_before_as_of_date", invalid_pricing_rows, matching.len())
+    }
+
+    let selected: Option<ModelPrice> = .None
+    let ambiguous = false
+    for price in matching {
+        if date_key(price.effective_date) == best_key {
+            if selected is .Some(existing) {
+                if existing.input_per_1m_usd != price.input_per_1m_usd || existing.output_per_1m_usd != price.output_per_1m_usd {
+                    ambiguous = true
+                }
+            } else {
+                selected = .Some(price.clone())
+            }
+        }
+    }
+    if ambiguous {
+        return unavailable_estimate(clean_model, clean_as_of, input_tokens, output_tokens, "ambiguous_pricing_for_effective_date", invalid_pricing_rows, matching.len())
+    }
+    if selected is .Some(price) {
+        let estimated = (input_tokens.to_f64() / 1000000.0) * price.input_per_1m_usd
+            + (output_tokens.to_f64() / 1000000.0) * price.output_per_1m_usd
+        return CostEstimate {
+            model: clean_model,
+            effective_date: .Some(price.effective_date.trim().clone()),
+            as_of_date: clean_as_of,
+            input_tokens: input_tokens,
+            output_tokens: output_tokens,
+            estimated_usd: .Some(estimated),
+            pricing_available: true,
+            status: if invalid_pricing_rows > 0 { "estimated_with_warnings" } else { "estimated" },
+            reason: if invalid_pricing_rows > 0 { "pricing_table_contains_invalid_rows" } else { "ok" },
+            invalid_pricing_rows: invalid_pricing_rows,
+            matching_pricing_rows: matching.len(),
+        }
+    }
+    unavailable_estimate(clean_model, clean_as_of, input_tokens, output_tokens, "model_not_in_pricing_table", invalid_pricing_rows, matching.len())
+}
+
 pub fn estimate_cost(
     model: str,
     input_tokens: u64,
     output_tokens: u64,
     pricing_table: Vec<ModelPrice>,
 ) -> CostEstimate {
-    for price in pricing_table {
-        if price.model == model {
-            let in_cost = (input_tokens.to_f64() / 1_000_000.0) * price.input_per_1m_usd
-            let out_cost = (output_tokens.to_f64() / 1_000_000.0) * price.output_per_1m_usd
-            return CostEstimate {
-                model: model.clone(),
-                effective_date: price.effective_date.clone(),
-                input_tokens: input_tokens,
-                output_tokens: output_tokens,
-                estimated_usd: in_cost + out_cost,
-                pricing_available: true,
-            }
-        }
-    }
+    estimate_cost_as_of(model, input_tokens, output_tokens, pricing_table, .None)
+}
 
-    CostEstimate {
-        model: model.clone(),
-        effective_date: "unavailable",
-        input_tokens: input_tokens,
-        output_tokens: output_tokens,
-        estimated_usd: 0.0,
-        pricing_available: false,
+fn decode_attrs(raw: str) -> Map<str, str> {
+    std.json.decode<Map<str, str>>(raw) catch {
+        std.json.Bad { .. } => Map.new()
     }
 }
 
-pub fn summarize_latency(events: Vec<agenttrace_core.query.EventRecord>) -> LatencySummary {
-    let timed: u64 = 0
-    let total_ms: u64 = 0
-    let max_ms: u64 = 0
+fn attrs_malformed(raw: str) -> bool {
+    try {
+        let _ = std.json.decode<Map<str, str>>(raw)?
+        false
+    } catch {
+        std.json.Bad { .. } => true
+    }
+}
 
-    for ev in events {
-        let attrs = std.json.decode<Map<str, str>>(ev.attributes_json) catch {
-            std.json.Bad { .. } => Map.new()
+fn parse_duration_ms(value: str) -> Option<u64> {
+    let trimmed = value.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b < 48 || b > 57 {
+            return .None
         }
-        if attrs.get_view("duration_ms") is .Some(raw_ms) {
-            let parsed_ms: Option<u64> = try {
-                .Some(std.text.parse_u64(raw_ms)?)
-            } catch {
-                std.Overflow { .. } => .None
-                std.Malformed { .. } => .None
+    }
+    let parsed: Option<u64> = try {
+        .Some(std.text.parse_u64(trimmed)?)
+    } catch {
+        std.Overflow { .. } => .None
+        std.Malformed { .. } => .None
+    }
+    parsed
+}
+
+fn latency_priority(event_type: str) -> u64 {
+    match event_type {
+        "command.executed" => 6
+        "llm.response" => 5
+        "tool.completed" => 4
+        "tool.failed" => 4
+        "file.created" => 3
+        "file.modified" => 3
+        "file.deleted" => 3
+        "exception.raised" => 2
+        "span.completed" => 1
+        "span.failed" => 1
+        _ => 0
+    }
+}
+
+fn percentile(sorted: Vec<u64>, percent: u64) -> Option<u64> {
+    if sorted.len() == 0 {
+        return .None
+    }
+    let rank = (percent * sorted.len() + 99) / 100
+    let index = if rank == 0 { 0 } else if rank > sorted.len() { sorted.len() - 1 } else { rank - 1 }
+    .Some(sorted[index])
+}
+
+pub fn summarize_latency(events: Vec<agenttrace_core.query.EventRecord>) -> LatencySummary {
+    let candidates: Vec<LatencyCandidate> = []
+    let malformed_attribute_events: u64 = 0
+    for ev in events {
+        let priority = latency_priority(ev.event_type)
+        if priority == 0 {
+            continue
+        }
+        let malformed = attrs_malformed(ev.attributes_json)
+        if malformed {
+            malformed_attribute_events += 1
+        }
+        let attrs = decode_attrs(ev.attributes_json)
+        let state = "missing"
+        let duration_ms: Option<u64> = .None
+        if malformed {
+            state = "invalid"
+        } else if attrs.get_view("duration_ms") is .Some(raw_ms) {
+            if raw_ms.trim().is_empty() {
+                state = "missing"
+            } else if parse_duration_ms(raw_ms) is .Some(ms) {
+                state = "valid"
+                duration_ms = .Some(ms)
+            } else {
+                state = "invalid"
             }
-            if parsed_ms is .Some(ms) {
-                timed += 1
-                total_ms += ms
-                if ms > max_ms {
-                    max_ms = ms
-                }
+        }
+        let label = if attrs.get_view("command") is .Some(command) {
+            if command.trim().is_empty() { ev.event_type.clone() } else { command.trim().clone() }
+        } else if attrs.get_view("tool_name") is .Some(tool_name) {
+            if tool_name.trim().is_empty() { ev.event_type.clone() } else { tool_name.trim().clone() }
+        } else if attrs.get_view("model") is .Some(model) {
+            if model.trim().is_empty() { ev.event_type.clone() } else { model.trim().clone() }
+        } else {
+            ev.event_type.clone()
+        }
+        candidates.push(LatencyCandidate {
+            group_key: if ev.span_id.trim().is_empty() { ev.id.clone() } else { ev.span_id.clone() },
+            event_id: ev.id.clone(),
+            event_type: ev.event_type.clone(),
+            priority: priority,
+            state: state,
+            duration_ms: duration_ms,
+            label: label,
+        })
+    }
+
+    let group_keys: Vec<str> = []
+    for candidate in candidates {
+        let seen = for existing in group_keys {
+            if existing == candidate.group_key {
+                break true
             }
+        } else { false }
+        if !seen {
+            group_keys.push(candidate.group_key.clone())
         }
     }
 
-    let avg_ms: u64 = if timed > 0 { total_ms / timed } else { 0 }
+    let durations: Vec<u64> = []
+    let source_event_ids: Vec<str> = []
+    let missing_event_ids: Vec<str> = []
+    let invalid_event_ids: Vec<str> = []
+    let missing_duration_events: u64 = 0
+    let invalid_duration_events: u64 = 0
+    let total_ms: u64 = 0
+    let slowest_ms: u64 = 0
+    let slowest_event_id: Option<str> = .None
+    let slowest_label: Option<str> = .None
+
+    for group_key in group_keys {
+        let chosen: Option<LatencyCandidate> = .None
+        let chosen_priority: u64 = 0
+        let representative_id = ""
+        let group_invalid_ids: Vec<str> = []
+        for candidate in candidates {
+            if candidate.group_key == group_key {
+                if representative_id.is_empty() {
+                    representative_id = candidate.event_id.clone()
+                }
+                if candidate.state == "valid" {
+                    if chosen is .None || candidate.priority > chosen_priority {
+                        chosen = .Some(candidate.clone())
+                        chosen_priority = candidate.priority
+                    }
+                } else if candidate.state == "invalid" {
+                    group_invalid_ids.push(candidate.event_id.clone())
+                }
+            }
+        }
+        if chosen is .Some(candidate) {
+            let ms = candidate.duration_ms ?? 0
+            durations.push(ms)
+            source_event_ids.push(candidate.event_id.clone())
+            total_ms += ms
+            if slowest_event_id is .None || ms > slowest_ms {
+                slowest_ms = ms
+                slowest_event_id = .Some(candidate.event_id.clone())
+                slowest_label = .Some(candidate.label.clone())
+            }
+        } else if group_invalid_ids.len() > 0 {
+            invalid_duration_events += 1
+            for event_id in group_invalid_ids {
+                invalid_event_ids.push(event_id.clone())
+            }
+        } else {
+            missing_duration_events += 1
+            missing_event_ids.push(representative_id)
+        }
+    }
+
+    let sorted: Vec<u64> = []
+    for ms in durations {
+        sorted.push(ms)
+    }
+    for i in 1..sorted.len() {
+        let key = sorted[i]
+        let j = i
+        while j > 0 && sorted[j - 1] > key {
+            sorted[j] = sorted[j - 1]
+            j -= 1
+        }
+        sorted[j] = key
+    }
+
+    let eligible_operations = group_keys.len()
+    let timed_events = durations.len()
+    let coverage_percent: Option<f64> = if eligible_operations > 0 {
+        .Some((timed_events.to_f64() * 100.0) / eligible_operations.to_f64())
+    } else {
+        .None
+    }
+    let status = if timed_events == 0 {
+        "unavailable"
+    } else if missing_duration_events > 0 || invalid_duration_events > 0 {
+        "partial"
+    } else {
+        "observed"
+    }
+
     LatencySummary {
-        timed_events: timed,
-        total_duration_ms: total_ms,
-        max_duration_ms: max_ms,
-        avg_duration_ms: avg_ms,
+        status: status,
+        eligible_operations: eligible_operations,
+        timed_events: timed_events,
+        missing_duration_events: missing_duration_events,
+        invalid_duration_events: invalid_duration_events,
+        malformed_attribute_events: malformed_attribute_events,
+        coverage_percent: coverage_percent,
+        total_duration_ms: if timed_events > 0 { .Some(total_ms) } else { .None },
+        min_duration_ms: if sorted.len() > 0 { .Some(sorted[0]) } else { .None },
+        max_duration_ms: if sorted.len() > 0 { .Some(sorted[sorted.len() - 1]) } else { .None },
+        avg_duration_ms: if timed_events > 0 { .Some((total_ms + timed_events / 2) / timed_events) } else { .None },
+        p50_duration_ms: percentile(sorted, 50),
+        p90_duration_ms: percentile(sorted, 90),
+        p95_duration_ms: percentile(sorted, 95),
+        p99_duration_ms: percentile(sorted, 99),
+        slowest_event_id: slowest_event_id,
+        slowest_label: slowest_label,
+        slowest_share_percent: if timed_events > 0 && total_ms > 0 { .Some((slowest_ms.to_f64() * 100.0) / total_ms.to_f64()) } else { .None },
+        source_event_ids: source_event_ids,
+        missing_event_ids: missing_event_ids,
+        invalid_event_ids: invalid_event_ids,
     }
 }
 
@@ -118,7 +500,7 @@ pub fn get_session_events(
     errdefer { bsqlite.Database.close(move db) }
 
     let rows = db.query_params(
-        "SELECT id, schema_version, project_id, session_id, trace_id, span_id, parent_span_id, event_type, timestamp, ingested_at, attributes_json FROM events WHERE session_id = ? ORDER BY timestamp ASC",
+        "SELECT id, schema_version, project_id, session_id, trace_id, span_id, parent_span_id, event_type, timestamp, ingested_at, attributes_json FROM events WHERE session_id = ? ORDER BY timestamp ASC, id ASC",
         [bsqlite.OwnedVal.text(session_id)],
     )?
 
@@ -181,6 +563,8 @@ pub fn compare_sessions(
     let right_ev = right_intel.anomalies.total_events
     let left_err = left_intel.anomalies.error_count
     let right_err = right_intel.anomalies.error_count
+    let left_unknown = left_intel.anomalies.unknown_outcome_operations
+    let right_unknown = right_intel.anomalies.unknown_outcome_operations
 
     SessionComparison {
         left_session_id: left_session_id.clone(),
@@ -189,7 +573,10 @@ pub fn compare_sessions(
         right_events: right_ev,
         left_errors: left_err,
         right_errors: right_err,
+        left_unknown_outcomes: left_unknown,
+        right_unknown_outcomes: right_unknown,
         event_delta: right_ev.to_i64() - left_ev.to_i64(),
         error_delta: right_err.to_i64() - left_err.to_i64(),
+        unknown_outcome_delta: right_unknown.to_i64() - left_unknown.to_i64(),
     }
 }

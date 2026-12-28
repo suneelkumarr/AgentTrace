@@ -64,26 +64,62 @@ export interface TraceDetail {
 export interface RepeatedCommand {
   command: string;
   count: number;
+  success_count: number;
+  error_count: number;
+  unknown_count: number;
+  event_ids: string[];
+  first_seen_at: string;
+  last_seen_at: string;
+  total_duration_ms: number | null;
+  max_duration_ms: number | null;
+  heuristic: string;
 }
 
 export interface FailureCategoryCount {
   category: string;
   count: number;
+  event_ids: string[];
 }
 
 export interface SessionAnomalies {
   session_id: string;
   total_events: number;
   error_count: number;
+  error_event_ids: string[];
+  outcome_operations: number;
+  known_outcome_operations: number;
+  unknown_outcome_operations: number;
+  outcome_coverage_percent: number | null;
+  confidence: string;
+  command_events: number;
+  missing_command_events: number;
+  malformed_attribute_events: number;
   repeated_commands: RepeatedCommand[];
   failure_categories: FailureCategoryCount[];
 }
 
 export interface LatencySummary {
+  status: string;
+  eligible_operations: number;
   timed_events: number;
-  total_duration_ms: number;
-  max_duration_ms: number;
-  avg_duration_ms: number;
+  missing_duration_events: number;
+  invalid_duration_events: number;
+  malformed_attribute_events: number;
+  coverage_percent: number | null;
+  total_duration_ms: number | null;
+  min_duration_ms: number | null;
+  max_duration_ms: number | null;
+  avg_duration_ms: number | null;
+  p50_duration_ms: number | null;
+  p90_duration_ms: number | null;
+  p95_duration_ms: number | null;
+  p99_duration_ms: number | null;
+  slowest_event_id: string | null;
+  slowest_label: string | null;
+  slowest_share_percent: number | null;
+  source_event_ids: string[];
+  missing_event_ids: string[];
+  invalid_event_ids: string[];
 }
 
 export interface SessionIntelligence {
@@ -130,11 +166,16 @@ export interface EventsListResponse {
 
 export interface CostEstimate {
   model: string;
-  effective_date: string;
+  effective_date: string | null;
+  as_of_date: string | null;
   input_tokens: number;
   output_tokens: number;
-  estimated_usd: number;
+  estimated_usd: number | null;
   pricing_available: boolean;
+  status: string;
+  reason: string;
+  invalid_pricing_rows: number;
+  matching_pricing_rows: number;
 }
 
 export interface SessionComparison {
@@ -144,6 +185,9 @@ export interface SessionComparison {
   right_events: number;
   left_errors: number;
   right_errors: number;
+  left_unknown_outcomes: number;
+  right_unknown_outcomes: number;
   event_delta: number;
   error_delta: number;
+  unknown_outcome_delta: number;
 }

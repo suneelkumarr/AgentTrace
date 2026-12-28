@@ -4,12 +4,22 @@ namespace agenttrace_core.anomaly
 pub struct RepeatedCommand {
     pub command: str
     pub count: u64
+    pub success_count: u64
+    pub error_count: u64
+    pub unknown_count: u64
+    pub event_ids: Vec<str>
+    pub first_seen_at: str
+    pub last_seen_at: str
+    pub total_duration_ms: Option<u64>
+    pub max_duration_ms: Option<u64>
+    pub heuristic: str
 }
 
 @derive(std.Json)
 pub struct FailureCategoryCount {
     pub category: str
     pub count: u64
+    pub event_ids: Vec<str>
 }
 
 @derive(std.Json)
@@ -17,69 +27,447 @@ pub struct SessionAnomalies {
     pub session_id: str
     pub total_events: u64
     pub error_count: u64
+    pub error_event_ids: Vec<str>
+    pub outcome_operations: u64
+    pub known_outcome_operations: u64
+    pub unknown_outcome_operations: u64
+    pub outcome_coverage_percent: Option<f64>
+    pub confidence: str
+    pub command_events: u64
+    pub missing_command_events: u64
+    pub malformed_attribute_events: u64
     pub repeated_commands: Vec<RepeatedCommand>
     pub failure_categories: Vec<FailureCategoryCount>
+}
+
+pub struct CommandObservation {
+    pub command: str
+    pub event_id: str
+    pub timestamp: str
+    pub outcome: str
+    pub duration_ms: Option<u64>
+}
+
+fn decode_attrs(raw: str) -> Map<str, str> {
+    std.json.decode<Map<str, str>>(raw) catch {
+        std.json.Bad { .. } => Map.new()
+    }
+}
+
+fn attrs_malformed(raw: str) -> bool {
+    try {
+        let _ = std.json.decode<Map<str, str>>(raw)?
+        false
+    } catch {
+        std.json.Bad { .. } => true
+    }
+}
+
+fn lower_ascii(value: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(value.len())
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b >= 65 && b <= 90 {
+            buf.push_byte(b + 32)
+        } else {
+            buf.push_byte(b)
+        }
+    }
+    buf.to_str() ?? value
+}
+
+fn parse_u64_value(value: str) -> Option<u64> {
+    let trimmed = value.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b < 48 || b > 57 {
+            return .None
+        }
+    }
+    let parsed: Option<u64> = try {
+        .Some(std.text.parse_u64(trimmed)?)
+    } catch {
+        std.Overflow { .. } => .None
+        std.Malformed { .. } => .None
+    }
+    parsed
+}
+
+fn exit_code_state(attrs: Map<str, str>) -> str {
+    if attrs.get_view("exit_code") is .Some(raw) {
+        let trimmed = raw.trim()
+        if trimmed.is_empty() {
+            return "missing"
+        }
+        let start: u64 = if trimmed.byte(0) == 43 || trimmed.byte(0) == 45 { 1 } else { 0 }
+        if start >= trimmed.len() {
+            return "invalid"
+        }
+        let saw_nonzero = false
+        for i in start..trimmed.len() {
+            let b = trimmed.byte(i)
+            if b < 48 || b > 57 {
+                return "invalid"
+            }
+            if b != 48 {
+                saw_nonzero = true
+            }
+        }
+        if saw_nonzero { "nonzero" } else { "zero" }
+    } else {
+        "missing"
+    }
+}
+
+fn is_failure_event(event_type: str) -> bool {
+    event_type == "tool.failed" || event_type == "span.failed" || event_type == "exception.raised"
+}
+
+fn is_outcome_event(event_type: str) -> bool {
+    match event_type {
+        "agent.completed" => true
+        "llm.response" => true
+        "tool.completed" => true
+        "tool.failed" => true
+        "command.executed" => true
+        "file.created" => true
+        "file.modified" => true
+        "file.deleted" => true
+        "span.completed" => true
+        "span.failed" => true
+        "exception.raised" => true
+        _ => false
+    }
+}
+
+fn outcome_for_event(ev: agenttrace_core.query.EventRecord, attrs: Map<str, str>) -> str {
+    let status = if attrs.get_view("operation_status") is .Some(raw) {
+        lower_ascii(raw.trim())
+    } else {
+        ""
+    }
+    let exit_state = exit_code_state(attrs)
+    if status == "error" || status == "failed" || status == "failure" || is_failure_event(ev.event_type) || exit_state == "nonzero" {
+        return "error"
+    }
+    if status == "cancelled" || status == "canceled" {
+        return "cancelled"
+    }
+    if status == "success" || status == "ok" || status == "succeeded" || status == "completed" || status == "complete" || exit_state == "zero" {
+        return "success"
+    }
+    match ev.event_type {
+        "agent.completed" => "success"
+        "llm.response" => "success"
+        "tool.completed" => "success"
+        "file.created" => "success"
+        "file.modified" => "success"
+        "file.deleted" => "success"
+        "span.completed" => "success"
+        _ => "unknown"
+    }
+}
+
+fn failure_category(ev: agenttrace_core.query.EventRecord) -> str {
+    match ev.event_type {
+        "exception.raised" => "exception"
+        "command.executed" => "command_error"
+        "tool.failed" => "tool_error"
+        "span.failed" => "span_error"
+        _ => "operation_error"
+    }
+}
+
+fn failure_priority(category: str) -> u64 {
+    match category {
+        "exception" => 6
+        "command_error" => 5
+        "tool_error" => 4
+        "span_error" => 3
+        _ => 1
+    }
+}
+
+fn merge_outcome(existing: str, next: str) -> str {
+    if existing == "error" || next == "error" {
+        return "error"
+    }
+    if existing == "cancelled" || next == "cancelled" {
+        return "cancelled"
+    }
+    if existing == "success" || next == "success" {
+        return "success"
+    }
+    "unknown"
 }
 
 pub fn analyze_session_anomalies(
     session_id: str,
     events: Vec<agenttrace_core.query.EventRecord>,
 ) -> SessionAnomalies {
-    let cmd_counts: Map<str, u64> = Map.new()
-    let fail_counts: Map<str, u64> = Map.new()
-    let error_count: u64 = 0
+    let outcome_keys: Vec<str> = []
+    let outcome_values: Vec<str> = []
+    let failure_keys: Vec<str> = []
+    let failure_categories_by_group: Vec<str> = []
+    let failure_event_ids_by_group: Vec<Vec<str>> = []
+    let error_event_ids: Vec<str> = []
+    let command_observations: Vec<CommandObservation> = []
+    let command_events: u64 = 0
+    let missing_command_events: u64 = 0
+    let malformed_attribute_events: u64 = 0
 
     for ev in events {
-        let is_err = ev.event_type == "tool.failed"
-            || ev.event_type == "span.failed"
-            || ev.event_type == "exception.raised"
-        if is_err {
-            error_count += 1
-            let cat = match ev.event_type {
-                "tool.failed" => "tool_error"
-                "span.failed" => "span_error"
-                "exception.raised" => "exception"
-                _ => "other_error"
+        let malformed = attrs_malformed(ev.attributes_json)
+        if malformed {
+            malformed_attribute_events += 1
+        }
+        let attrs = decode_attrs(ev.attributes_json)
+        let outcome = outcome_for_event(ev, attrs)
+        let group_key = if ev.span_id.trim().is_empty() { ev.id.clone() } else { ev.span_id.clone() }
+
+        if is_outcome_event(ev.event_type) {
+            let found: Option<u64> = .None
+            for i in 0..outcome_keys.len() {
+                if outcome_keys[i] == group_key {
+                    found = .Some(i)
+                    break
+                }
             }
-            let prev = fail_counts.get_cloned(cat) ?? 0
-            fail_counts.insert(cat, prev + 1)
+            if found is .Some(idx) {
+                outcome_values[idx] = merge_outcome(outcome_values[idx], outcome)
+            } else {
+                outcome_keys.push(group_key.clone())
+                outcome_values.push(outcome.clone())
+            }
         }
 
-        let attrs = std.json.decode<Map<str, str>>(ev.attributes_json) catch {
-            std.json.Bad { .. } => Map.new()
-        }
-        if attrs.get_view("command") is .Some(cmd) {
-            let trimmed = cmd.trim()
-            if !trimmed.is_empty() {
-                let prev = cmd_counts.get_cloned(trimmed) ?? 0
-                cmd_counts.insert(trimmed.clone(), prev + 1)
+        if outcome == "error" {
+            error_event_ids.push(ev.id.clone())
+            let category = failure_category(ev)
+            let found: Option<u64> = .None
+            for i in 0..failure_keys.len() {
+                if failure_keys[i] == group_key {
+                    found = .Some(i)
+                    break
+                }
             }
+            if found is .Some(idx) {
+                let ids = failure_event_ids_by_group[idx].clone()
+                ids.push(ev.id.clone())
+                failure_event_ids_by_group[idx] = ids
+                if failure_priority(category) > failure_priority(failure_categories_by_group[idx]) {
+                    failure_categories_by_group[idx] = category.clone()
+                }
+            } else {
+                failure_keys.push(group_key.clone())
+                failure_categories_by_group.push(category.clone())
+                failure_event_ids_by_group.push([ev.id.clone()])
+            }
+        }
+
+        if ev.event_type == "command.executed" {
+            command_events += 1
+            let command = if attrs.get_view("command") is .Some(raw) { raw.trim().clone() } else { "" }
+            if command.is_empty() {
+                missing_command_events += 1
+            } else {
+                let duration_ms: Option<u64> = if attrs.get_view("duration_ms") is .Some(raw_ms) {
+                    parse_u64_value(raw_ms)
+                } else {
+                    .None
+                }
+                command_observations.push(CommandObservation {
+                    command: command,
+                    event_id: ev.id.clone(),
+                    timestamp: ev.timestamp.clone(),
+                    outcome: outcome.clone(),
+                    duration_ms: duration_ms,
+                })
+            }
+        }
+    }
+
+    let known_outcome_operations: u64 = 0
+    let unknown_outcome_operations: u64 = 0
+    for outcome in outcome_values {
+        if outcome == "unknown" {
+            unknown_outcome_operations += 1
+        } else {
+            known_outcome_operations += 1
+        }
+    }
+    let outcome_operations = outcome_keys.len()
+    let outcome_coverage_percent: Option<f64> = if outcome_operations > 0 {
+        .Some((known_outcome_operations.to_f64() * 100.0) / outcome_operations.to_f64())
+    } else {
+        .None
+    }
+    let confidence = if outcome_operations == 0 {
+        "unavailable"
+    } else if known_outcome_operations == outcome_operations && malformed_attribute_events == 0 {
+        "high"
+    } else if known_outcome_operations * 100 >= outcome_operations * 70 {
+        "medium"
+    } else {
+        "low"
+    }
+
+    let unique_commands: Vec<str> = []
+    for observation in command_observations {
+        let seen = for existing in unique_commands {
+            if existing == observation.command {
+                break true
+            }
+        } else { false }
+        if !seen {
+            unique_commands.push(observation.command.clone())
         }
     }
 
     let repeated: Vec<RepeatedCommand> = []
-    for (cmd, cnt) in cmd_counts.entries() {
-        if cnt > 1 {
+    for command in unique_commands {
+        let count: u64 = 0
+        let success_count: u64 = 0
+        let error_count: u64 = 0
+        let unknown_count: u64 = 0
+        let event_ids: Vec<str> = []
+        let first_seen_at = ""
+        let last_seen_at = ""
+        let timed_count: u64 = 0
+        let total_duration: u64 = 0
+        let max_duration: u64 = 0
+        for observation in command_observations {
+            if observation.command == command {
+                if count == 0 {
+                    first_seen_at = observation.timestamp.clone()
+                }
+                last_seen_at = observation.timestamp.clone()
+                count += 1
+                event_ids.push(observation.event_id.clone())
+                if observation.outcome == "success" {
+                    success_count += 1
+                } else if observation.outcome == "error" {
+                    error_count += 1
+                } else {
+                    unknown_count += 1
+                }
+                if observation.duration_ms is .Some(ms) {
+                    timed_count += 1
+                    total_duration += ms
+                    if ms > max_duration {
+                        max_duration = ms
+                    }
+                }
+            }
+        }
+        if count > 1 {
+            let heuristic = if count >= 3 && error_count >= 2 {
+                "likely_retry_loop"
+            } else if error_count == count {
+                "repeated_failure"
+            } else if count >= 3 {
+                "repeated_verification_or_retry"
+            } else {
+                "repeated_command"
+            }
             repeated.push(RepeatedCommand {
-                command: cmd.clone(),
-                count: cnt,
+                command: command.clone(),
+                count: count,
+                success_count: success_count,
+                error_count: error_count,
+                unknown_count: unknown_count,
+                event_ids: event_ids,
+                first_seen_at: first_seen_at,
+                last_seen_at: last_seen_at,
+                total_duration_ms: if timed_count > 0 { .Some(total_duration) } else { .None },
+                max_duration_ms: if timed_count > 0 { .Some(max_duration) } else { .None },
+                heuristic: heuristic,
             })
         }
     }
 
+    let repeated_order: Vec<u64> = []
+    for i in 0..repeated.len() {
+        repeated_order.push(i)
+    }
+    for i in 1..repeated_order.len() {
+        let key = repeated_order[i]
+        let j = i
+        while j > 0 && repeated[repeated_order[j - 1]].count < repeated[key].count {
+            repeated_order[j] = repeated_order[j - 1]
+            j -= 1
+        }
+        repeated_order[j] = key
+    }
+    let ordered_repeated: Vec<RepeatedCommand> = []
+    for idx in repeated_order {
+        ordered_repeated.push(repeated[idx].clone())
+    }
+
+    let unique_categories: Vec<str> = []
+    for category in failure_categories_by_group {
+        let seen = for existing in unique_categories {
+            if existing == category {
+                break true
+            }
+        } else { false }
+        if !seen {
+            unique_categories.push(category.clone())
+        }
+    }
     let categories: Vec<FailureCategoryCount> = []
-    for (cat, cnt) in fail_counts.entries() {
+    for category in unique_categories {
+        let count: u64 = 0
+        let event_ids: Vec<str> = []
+        for i in 0..failure_categories_by_group.len() {
+            if failure_categories_by_group[i] == category {
+                count += 1
+                for event_id in failure_event_ids_by_group[i] {
+                    event_ids.push(event_id.clone())
+                }
+            }
+        }
         categories.push(FailureCategoryCount {
-            category: cat.clone(),
-            count: cnt,
+            category: category.clone(),
+            count: count,
+            event_ids: event_ids,
         })
+    }
+    let category_order: Vec<u64> = []
+    for i in 0..categories.len() {
+        category_order.push(i)
+    }
+    for i in 1..category_order.len() {
+        let key = category_order[i]
+        let j = i
+        while j > 0 && categories[category_order[j - 1]].count < categories[key].count {
+            category_order[j] = category_order[j - 1]
+            j -= 1
+        }
+        category_order[j] = key
+    }
+    let ordered_categories: Vec<FailureCategoryCount> = []
+    for idx in category_order {
+        ordered_categories.push(categories[idx].clone())
     }
 
     SessionAnomalies {
         session_id: session_id.clone(),
         total_events: events.len(),
-        error_count: error_count,
-        repeated_commands: move repeated,
-        failure_categories: move categories,
+        error_count: failure_keys.len(),
+        error_event_ids: error_event_ids,
+        outcome_operations: outcome_operations,
+        known_outcome_operations: known_outcome_operations,
+        unknown_outcome_operations: unknown_outcome_operations,
+        outcome_coverage_percent: outcome_coverage_percent,
+        confidence: confidence,
+        command_events: command_events,
+        missing_command_events: missing_command_events,
+        malformed_attribute_events: malformed_attribute_events,
+        repeated_commands: ordered_repeated,
+        failure_categories: ordered_categories,
     }
 }

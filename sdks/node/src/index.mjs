@@ -18,6 +18,10 @@ export function createEvent({
   eventId = `evt_${randomUUID().slice(0, 12)}`,
   timestamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
   attributes = null,
+  agent = null,
+  llm = null,
+  tool = null,
+  operation = null,
 }) {
   return {
     schema_version: '1.0',
@@ -30,6 +34,10 @@ export function createEvent({
     event_type: eventType,
     timestamp,
     attributes,
+    ...(agent ? { agent } : {}),
+    ...(llm ? { llm } : {}),
+    ...(tool ? { tool } : {}),
+    ...(operation ? { operation } : {}),
   };
 }
 

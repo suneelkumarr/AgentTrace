@@ -29,12 +29,20 @@ class PythonSdkTests(unittest.TestCase):
             project_id="proj_1",
             session_id="sess_1",
             trace_id="trace_1",
-            event_type="tool.completed",
-            attributes={"command": "pytest"},
+            event_type="command.executed",
+            attributes={"command": "legacy command"},
+            agent={"name": "coding-agent", "provider": "custom"},
+            llm={"provider": "example", "model": "model-1", "input_tokens": 10, "output_tokens": 5},
+            tool={"name": "terminal"},
+            operation={"status": "error", "duration_ms": 120, "command": "pytest", "exit_code": 1},
         )
         self.assertEqual(ev["schema_version"], "1.0")
         self.assertTrue(ev["timestamp"].endswith("Z"))
-        self.assertEqual(ev["attributes"], {"command": "pytest"})
+        self.assertEqual(ev["attributes"], {"command": "legacy command"})
+        self.assertEqual(ev["agent"]["provider"], "custom")
+        self.assertEqual(ev["llm"]["input_tokens"], 10)
+        self.assertEqual(ev["tool"]["name"], "terminal")
+        self.assertEqual(ev["operation"]["exit_code"], 1)
 
     def test_emit_event_and_emit_jsonl(self) -> None:
         client = AgentTraceClient("http://127.0.0.1:8080")

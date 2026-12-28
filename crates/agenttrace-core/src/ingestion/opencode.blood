@@ -13,6 +13,11 @@ pub struct OpenCodeRecord {
     pub command: Option<str>
     pub file_path: Option<str>
     pub secret: Option<str>
+    pub duration_ms: Option<u64>
+    pub model: Option<str>
+    pub input_tokens: Option<u64>
+    pub output_tokens: Option<u64>
+    pub exit_code: Option<i64>
 }
 
 pub struct ImportError {
@@ -22,8 +27,17 @@ pub struct ImportError {
 
 fn map_event_type(rec: OpenCodeRecord) -> str {
     let st = rec.status ?? "ok"
-    if st == "error" || rec.kind == "error" {
-        return if rec.kind == "error" { "exception.raised" } else { "tool.failed" }
+    if rec.kind == "error" {
+        return "exception.raised"
+    }
+    if st == "error" || st == "failed" {
+        if rec.kind == "tool" && (rec.tool ?? "") == "bash" {
+            return "command.executed"
+        }
+        if rec.kind == "tool" {
+            return "tool.failed"
+        }
+        return "span.failed"
     }
     match rec.kind {
         "session_start" => "session.started"
@@ -63,6 +77,8 @@ pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.Agen
         let attrs: Map<str, str> = Map.new()
         attrs.insert("source", "opencode")
         attrs.insert("source_format", "opencode-jsonl-v1")
+        attrs.insert("provider", "opencode")
+        attrs.insert("agent_name", "OpenCode")
         if rec.tool is .Some(t) {
             attrs.insert("tool_name", t.clone())
         }
@@ -74,6 +90,24 @@ pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.Agen
         }
         if rec.secret is .Some(sec) {
             attrs.insert("secret", sec.clone())
+        }
+        if rec.status is .Some(status) {
+            attrs.insert("operation_status", status.clone())
+        }
+        if rec.duration_ms is .Some(duration_ms) {
+            attrs.insert("duration_ms", "${duration_ms}")
+        }
+        if rec.model is .Some(model) {
+            attrs.insert("model", model.clone())
+        }
+        if rec.input_tokens is .Some(input_tokens) {
+            attrs.insert("input_tokens", "${input_tokens}")
+        }
+        if rec.output_tokens is .Some(output_tokens) {
+            attrs.insert("output_tokens", "${output_tokens}")
+        }
+        if rec.exit_code is .Some(exit_code) {
+            attrs.insert("exit_code", "${exit_code}")
         }
 
         let ev_type = map_event_type(rec)

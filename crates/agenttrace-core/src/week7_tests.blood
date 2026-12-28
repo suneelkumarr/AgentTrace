@@ -8,7 +8,7 @@ test "repeated_command_and_failure_categorization" {
 
         let jsonl = """
             {"event_id":"a1","project_id":"p1","session_id":"s_anom","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-27T10:00:00Z","attributes":{"command":"npm test","duration_ms":"120"}}
-            {"event_id":"a2","project_id":"p1","session_id":"s_anom","trace_id":"t1","span_id":"sp2","parent_span_id":"sp1","event_type":"tool.failed","timestamp":"2026-12-27T10:00:01Z","attributes":{"command":"npm test","duration_ms":"80"}}
+            {"event_id":"a2","project_id":"p1","session_id":"s_anom","trace_id":"t1","span_id":"sp2","parent_span_id":"sp1","event_type":"command.executed","timestamp":"2026-12-27T10:00:01Z","attributes":{"command":"npm test","duration_ms":"80","operation_status":"error","exit_code":"1"}}
             {"event_id":"a3","project_id":"p1","session_id":"s_anom","trace_id":"t1","span_id":"sp3","parent_span_id":"sp1","event_type":"exception.raised","timestamp":"2026-12-27T10:00:02Z","attributes":{"duration_ms":"40"}}
             """
         let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
@@ -23,9 +23,9 @@ test "repeated_command_and_failure_categorization" {
         assert intel.anomalies.failure_categories.len() == 2
 
         assert intel.latency.timed_events == 3
-        assert intel.latency.total_duration_ms == 240
-        assert intel.latency.max_duration_ms == 120
-        assert intel.latency.avg_duration_ms == 80
+        assert intel.latency.total_duration_ms == .Some(240)
+        assert intel.latency.max_duration_ms == .Some(120)
+        assert intel.latency.avg_duration_ms == .Some(80)
     }
 }
 
@@ -41,13 +41,19 @@ test "configurable_dated_model_pricing_and_unavailable_fallback" {
 
     let known = agenttrace_core.analytics.estimate_cost("claude-sonnet-4", 1_000_000, 100_000, pricing)
     assert known.pricing_available
-    assert known.effective_date == "2026-12-01"
-    assert known.estimated_usd > 4.49 && known.estimated_usd < 4.51
+    assert known.effective_date == .Some("2026-12-01")
+    assert known.status == "estimated"
+    if known.estimated_usd is .Some(usd) {
+        assert usd > 4.49 && usd < 4.51
+    } else {
+        assert false
+    }
 
     let unknown = agenttrace_core.analytics.estimate_cost("unknown-model", 500_000, 50_000, pricing)
     assert !unknown.pricing_available
-    assert unknown.effective_date == "unavailable"
-    assert unknown.estimated_usd == 0.0
+    assert unknown.effective_date == .None
+    assert unknown.estimated_usd == .None
+    assert unknown.status == "unavailable"
 }
 
 test "session_comparison_and_cli_commands" {
@@ -77,4 +83,175 @@ test "session_comparison_and_cli_commands" {
         assert run_cli(["analyze"]) == 2
         assert run_cli(["compare", "only_one"]) == 2
     }
+}
+
+fn analytics_record(id: str, span_id: str, event_type: str, attributes_json: str) -> agenttrace_core.query.EventRecord {
+    agenttrace_core.query.EventRecord {
+        id: id.clone(),
+        schema_version: "1.0",
+        project_id: "p_analytics",
+        session_id: "s_analytics",
+        trace_id: "t_analytics",
+        span_id: span_id.clone(),
+        parent_span_id: .None,
+        event_type: event_type.clone(),
+        timestamp: "2026-12-27T10:00:00Z",
+        ingested_at: "",
+        attributes_json: attributes_json.clone(),
+    }
+}
+
+test "canonical_metadata_precedence_and_legacy_aliases" {
+    let raw = """
+        {"event_id":"canon1","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-27T10:00:00Z","agent":{"name":"coding-agent","provider":"custom"},"llm":{"provider":"example","model":"canonical-model","input_tokens":10,"output_tokens":5},"tool":{"name":"terminal","duration_ms":999},"operation":{"status":"error","duration_ms":120,"command":"npm test","exit_code":1},"attributes":{"duration_ms":"999","input_tokens":"999","model":"legacy-model","command":"legacy command","operation_status":"success"}}
+        """
+    let parsed = agenttrace_core.parser.parse_event(raw.trim())?
+    let normalized = agenttrace_core.normalization.normalize_and_redact(parsed)?
+    if normalized.attributes is .Some(attrs) {
+        assert attrs.get_cloned("duration_ms") == .Some("120")
+        assert attrs.get_cloned("duration_ms_source") == .Some("operation.duration_ms")
+        assert attrs.get_cloned("input_tokens") == .Some("10")
+        assert attrs.get_cloned("output_tokens") == .Some("5")
+        assert attrs.get_cloned("model") == .Some("canonical-model")
+        assert attrs.get_cloned("command") == .Some("npm test")
+        assert attrs.get_cloned("operation_status") == .Some("error")
+        assert attrs.get_cloned("provider") == .Some("example")
+    } else {
+        assert false
+    }
+
+    let legacy_raw = """
+        {"event_id":"legacy1","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp2","parent_span_id":null,"event_type":"llm.response","timestamp":"2026-12-27T10:00:01Z","attributes":{"gen_ai.system":"ExampleAI","gen_ai.request.model":"legacy-model","gen_ai.usage.prompt_tokens":"42","gen_ai.usage.completion_tokens":"7","elapsed_ms":"250"}}
+        """
+    let legacy = agenttrace_core.normalization.normalize_and_redact(agenttrace_core.parser.parse_event(legacy_raw.trim())?)?
+    if legacy.attributes is .Some(attrs) {
+        assert attrs.get_cloned("provider") == .Some("exampleai")
+        assert attrs.get_cloned("model") == .Some("legacy-model")
+        assert attrs.get_cloned("input_tokens") == .Some("42")
+        assert attrs.get_cloned("output_tokens") == .Some("7")
+        assert attrs.get_cloned("duration_ms") == .Some("250")
+        assert attrs.get_cloned("operation_status") == .Some("success")
+    } else {
+        assert false
+    }
+}
+
+test "analytics_distinguishes_missing_invalid_unknown_and_duplicate_failures" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_analytics_contract")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "analytics.db")
+        let jsonl = """
+            {"event_id":"cmd1","project_id":"p1","session_id":"s_contract","trace_id":"t1","span_id":"sp_cmd1","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-27T10:00:00Z","attributes":{"command":"npm test","duration_ms":"100","operation_status":"error","exit_code":"1"}}
+            {"event_id":"tool_dup","project_id":"p1","session_id":"s_contract","trace_id":"t1","span_id":"sp_cmd1","parent_span_id":null,"event_type":"tool.failed","timestamp":"2026-12-27T10:00:01Z","attributes":{"command":"npm test","duration_ms":"100"}}
+            {"event_id":"cmd2","project_id":"p1","session_id":"s_contract","trace_id":"t1","span_id":"sp_cmd2","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-27T10:00:02Z","attributes":{"command":"npm test","duration_ms":"200","operation_status":"success","exit_code":"0"}}
+            {"event_id":"cmd_unknown","project_id":"p1","session_id":"s_contract","trace_id":"t1","span_id":"sp_unknown","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-27T10:00:03Z","attributes":{"command":"make check","duration_ms":"300"}}
+            {"event_id":"llm1","project_id":"p1","session_id":"s_contract","trace_id":"t1","span_id":"sp_llm","parent_span_id":null,"event_type":"llm.response","timestamp":"2026-12-27T10:00:04Z","attributes":{"model":"model-1","provider":"example","input_tokens":"100","output_tokens":"50","duration_ms":"400"}}
+            {"event_id":"cmd_invalid","project_id":"p1","session_id":"s_contract","trace_id":"t1","span_id":"sp_invalid","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-27T10:00:05Z","attributes":{"command":"bad duration","duration_ms":"12.5","operation_status":"success"}}
+            {"event_id":"cmd_missing","project_id":"p1","session_id":"s_contract","trace_id":"t1","span_id":"sp_missing","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-27T10:00:06Z","attributes":{"command":"missing duration","operation_status":"success"}}
+            {"event_id":"exc1","project_id":"p1","session_id":"s_contract","trace_id":"t1","span_id":"sp_exc","parent_span_id":null,"event_type":"exception.raised","timestamp":"2026-12-27T10:00:07Z","attributes":{"duration_ms":"500","error_message":"boom"}}
+            """
+        let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
+        let _ = agenttrace_core.storage.persist_events(db_path, events)?
+        let intel = agenttrace_core.analytics.analyze_session(db_path, "s_contract")?
+
+        assert intel.anomalies.error_count == 2
+        assert intel.anomalies.error_event_ids.len() == 3
+        assert intel.anomalies.unknown_outcome_operations == 1
+        assert intel.anomalies.command_events == 5
+        assert intel.anomalies.missing_command_events == 0
+        assert intel.anomalies.repeated_commands.len() == 1
+        assert intel.anomalies.repeated_commands[0].count == 2
+        assert intel.anomalies.repeated_commands[0].success_count == 1
+        assert intel.anomalies.repeated_commands[0].error_count == 1
+        assert intel.anomalies.repeated_commands[0].event_ids.len() == 2
+        assert intel.anomalies.failure_categories.len() == 2
+
+        assert intel.latency.status == "partial"
+        assert intel.latency.eligible_operations == 7
+        assert intel.latency.timed_events == 5
+        assert intel.latency.missing_duration_events == 1
+        assert intel.latency.invalid_duration_events == 1
+        assert intel.latency.total_duration_ms == .Some(1500)
+        assert intel.latency.avg_duration_ms == .Some(300)
+        assert intel.latency.p50_duration_ms == .Some(300)
+        assert intel.latency.p90_duration_ms == .Some(500)
+        assert intel.latency.slowest_event_id == .Some("exc1")
+        assert intel.latency.source_event_ids.len() == 5
+        assert intel.latency.missing_event_ids[0] == "cmd_missing"
+        assert intel.latency.invalid_event_ids[0] == "cmd_invalid"
+    }
+}
+
+test "analytics_malformed_attributes_and_unavailable_latency" {
+    let events: Vec<agenttrace_core.query.EventRecord> = [analytics_record("bad_attrs", "sp_bad", "command.executed", "{bad")]
+    let anomalies = agenttrace_core.anomaly.analyze_session_anomalies("s_analytics", events)
+    assert anomalies.malformed_attribute_events == 1
+    assert anomalies.missing_command_events == 1
+    assert anomalies.unknown_outcome_operations == 1
+    assert anomalies.confidence == "low"
+
+    let latency = agenttrace_core.analytics.summarize_latency(events)
+    assert latency.status == "unavailable"
+    assert latency.timed_events == 0
+    assert latency.invalid_duration_events == 1
+    assert latency.total_duration_ms == .None
+    assert latency.avg_duration_ms == .None
+    assert latency.p95_duration_ms == .None
+}
+
+test "pricing_validation_and_effective_date_selection" {
+    let pricing: Vec<agenttrace_core.analytics.ModelPrice> = [
+        agenttrace_core.analytics.ModelPrice { model: "model-1", effective_date: "2026-01-01", input_per_1m_usd: 1.0, output_per_1m_usd: 2.0 },
+        agenttrace_core.analytics.ModelPrice { model: "model-1", effective_date: "2026-06-01", input_per_1m_usd: 3.0, output_per_1m_usd: 4.0 },
+        agenttrace_core.analytics.ModelPrice { model: "model-1", effective_date: "2027-01-01", input_per_1m_usd: 9.0, output_per_1m_usd: 9.0 },
+        agenttrace_core.analytics.ModelPrice { model: "broken", effective_date: "2026-02-30", input_per_1m_usd: -1.0, output_per_1m_usd: 1.0 },
+    ]
+    let selected = agenttrace_core.analytics.estimate_cost_as_of("model-1", 1000000, 1000000, pricing, .Some("2026-12-28"))
+    assert selected.pricing_available
+    assert selected.effective_date == .Some("2026-06-01")
+    assert selected.status == "estimated_with_warnings"
+    assert selected.invalid_pricing_rows == 1
+    assert selected.estimated_usd == .Some(7.0)
+
+    let too_early = agenttrace_core.analytics.estimate_cost_as_of("model-1", 1, 1, pricing, .Some("2025-12-31"))
+    assert !too_early.pricing_available
+    assert too_early.reason == "no_price_effective_on_or_before_as_of_date"
+    assert too_early.estimated_usd == .None
+
+    let invalid_date = agenttrace_core.analytics.estimate_cost_as_of("model-1", 1, 1, pricing, .Some("2026-02-30"))
+    assert !invalid_date.pricing_available
+    assert invalid_date.reason == "invalid_as_of_date"
+
+    let ambiguous_pricing: Vec<agenttrace_core.analytics.ModelPrice> = [
+        agenttrace_core.analytics.ModelPrice { model: "model-1", effective_date: "2026-01-01", input_per_1m_usd: 1.0, output_per_1m_usd: 2.0 },
+        agenttrace_core.analytics.ModelPrice { model: "model-1", effective_date: "2026-01-01", input_per_1m_usd: 2.0, output_per_1m_usd: 2.0 },
+    ]
+    let ambiguous = agenttrace_core.analytics.estimate_cost("model-1", 1, 1, ambiguous_pricing)
+    assert !ambiguous.pricing_available
+    assert ambiguous.reason == "ambiguous_pricing_for_effective_date"
+}
+
+test "cross_provider_failed_commands_share_canonical_contract" {
+    let claude = agenttrace_core.ingestion.claude_code.import_jsonl("{\"sessionId\":\"cc1\",\"uuid\":\"u1\",\"parentUuid\":null,\"type\":\"tool_result\",\"timestamp\":\"2026-12-27T11:00:00Z\",\"projectId\":\"p1\",\"toolName\":\"Bash\",\"command\":\"npm test\",\"isError\":true,\"durationMs\":120,\"exitCode\":1}", 10)?
+    let codex = agenttrace_core.ingestion.codex.import_jsonl("{\"id\":\"cx1\",\"session_id\":\"cx_s1\",\"parent_id\":null,\"type\":\"exec_command\",\"timestamp\":\"2026-12-27T11:10:00Z\",\"project_id\":\"p1\",\"command\":\"pytest\",\"exit_code\":1,\"duration_ms\":240}", 10)?
+    let opencode = agenttrace_core.ingestion.opencode.import_jsonl("{\"part_id\":\"oc1\",\"session_id\":\"oc_s1\",\"parent_id\":null,\"kind\":\"tool\",\"created_at\":\"2026-12-27T11:20:00Z\",\"project_id\":\"p1\",\"tool\":\"bash\",\"status\":\"error\",\"command\":\"cargo test\",\"exit_code\":1,\"duration_ms\":360}", 10)?
+    assert claude[0].event_type == "command.executed"
+    assert codex[0].event_type == "command.executed"
+    assert opencode[0].event_type == "command.executed"
+    if claude[0].attributes is .Some(attrs) {
+        assert attrs.get_cloned("operation_status") == .Some("error")
+        assert attrs.get_cloned("duration_ms") == .Some("120")
+        assert attrs.get_cloned("provider") == .Some("claude-code")
+    } else { assert false }
+    if codex[0].attributes is .Some(attrs) {
+        assert attrs.get_cloned("operation_status") == .Some("error")
+        assert attrs.get_cloned("duration_ms") == .Some("240")
+        assert attrs.get_cloned("provider") == .Some("codex")
+    } else { assert false }
+    if opencode[0].attributes is .Some(attrs) {
+        assert attrs.get_cloned("operation_status") == .Some("error")
+        assert attrs.get_cloned("duration_ms") == .Some("360")
+        assert attrs.get_cloned("provider") == .Some("opencode")
+    } else { assert false }
 }

@@ -27,8 +27,12 @@ def create_event(
     event_id: str | None = None,
     timestamp: str | None = None,
     attributes: dict[str, str] | None = None,
+    agent: dict[str, Any] | None = None,
+    llm: dict[str, Any] | None = None,
+    tool: dict[str, Any] | None = None,
+    operation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    return {
+    event: dict[str, Any] = {
         "schema_version": "1.0",
         "event_id": event_id or f"evt_{uuid.uuid4().hex[:12]}",
         "project_id": project_id,
@@ -40,6 +44,15 @@ def create_event(
         "timestamp": timestamp or utc_now_rfc3339(),
         "attributes": attributes,
     }
+    if agent is not None:
+        event["agent"] = agent
+    if llm is not None:
+        event["llm"] = llm
+    if tool is not None:
+        event["tool"] = tool
+    if operation is not None:
+        event["operation"] = operation
+    return event
 
 
 class AgentTraceClient:

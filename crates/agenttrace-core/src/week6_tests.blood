@@ -10,7 +10,15 @@ test "claude_code_importer_maps_files_commands_and_redacts_secrets" {
     assert events.len() == 3
     assert events[0].event_type == "session.started"
     assert events[1].event_type == "file.modified"
-    assert events[2].event_type == "tool.failed"
+    assert events[2].event_type == "command.executed"
+
+    if events[2].attributes is .Some(attrs) {
+        assert attrs.get_cloned("operation_status") == .Some("error")
+        assert attrs.get_cloned("provider") == .Some("claude-code")
+        assert attrs.get_cloned("agent_name") == .Some("Claude Code")
+    } else {
+        assert false
+    }
 
     if events[0].attributes is .Some(attrs) {
         assert attrs.get_cloned("source") == .Some("claude-code")
@@ -30,10 +38,13 @@ test "codex_importer_maps_file_changes_and_failed_commands" {
     assert events.len() == 3
     assert events[0].event_type == "file.created"
     assert events[1].event_type == "file.deleted"
-    assert events[2].event_type == "tool.failed"
+    assert events[2].event_type == "command.executed"
 
     if events[2].attributes is .Some(attrs) {
         assert attrs.get_cloned("source") == .Some("codex")
+        assert attrs.get_cloned("operation_status") == .Some("error")
+        assert attrs.get_cloned("exit_code") == .Some("1")
+        assert attrs.get_cloned("provider") == .Some("codex")
         assert attrs.get_cloned("token") == .Some("[REDACTED]")
     } else {
         assert false
@@ -52,8 +63,16 @@ test "opencode_importer_maps_tools_patches_and_errors" {
     assert events[1].event_type == "file.modified"
     assert events[2].event_type == "exception.raised"
 
+    if events[0].attributes is .Some(attrs) {
+        assert attrs.get_cloned("operation_status") == .Some("success")
+        assert attrs.get_cloned("provider") == .Some("opencode")
+    } else {
+        assert false
+    }
+
     if events[2].attributes is .Some(attrs) {
         assert attrs.get_cloned("source") == .Some("opencode")
+        assert attrs.get_cloned("operation_status") == .Some("error")
         assert attrs.get_cloned("secret") == .Some("[REDACTED]")
     } else {
         assert false

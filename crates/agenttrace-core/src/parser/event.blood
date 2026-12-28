@@ -1,6 +1,48 @@
 namespace agenttrace_core.parser
 
 @derive(std.Json)
+pub struct AgentMetadata {
+    pub name: Option<str>
+    pub provider: Option<str>
+}
+
+@derive(std.Json)
+pub struct LlmMetadata {
+    pub provider: Option<str>
+    pub model: Option<str>
+    pub input_tokens: Option<u64>
+    pub output_tokens: Option<u64>
+    pub duration_ms: Option<u64>
+    pub status: Option<str>
+}
+
+@derive(std.Json)
+pub struct ToolMetadata {
+    pub name: Option<str>
+    pub status: Option<str>
+    pub duration_ms: Option<u64>
+    pub command: Option<str>
+    pub exit_code: Option<i64>
+}
+
+@derive(std.Json)
+pub struct OperationMetadata {
+    pub provider: Option<str>
+    pub status: Option<str>
+    pub duration_ms: Option<u64>
+    pub command: Option<str>
+    pub exit_code: Option<i64>
+}
+
+@derive(std.Json)
+pub struct CanonicalMetadata {
+    pub agent: Option<AgentMetadata>
+    pub llm: Option<LlmMetadata>
+    pub tool: Option<ToolMetadata>
+    pub operation: Option<OperationMetadata>
+}
+
+@derive(std.Json)
 pub struct AgentEvent {
     pub schema_version: Option<str>
     pub event_id: str
@@ -19,8 +61,155 @@ pub struct InvalidEventError {
     pub index: u64
 }
 
+fn clean(value: Option<str>) -> Option<str> {
+    if value is .Some(raw) {
+        let trimmed = raw.trim()
+        if trimmed.is_empty() {
+            .None
+        } else {
+            .Some(trimmed.clone())
+        }
+    } else {
+        .None
+    }
+}
+
+fn set_canonical_str(
+    mut attrs: Map<str, str>,
+    key: str,
+    value: Option<str>,
+    source_key: str,
+    source: str,
+) {
+    if clean(value) is .Some(cleaned) {
+        attrs.insert(key.clone(), cleaned)
+        attrs.insert(source_key.clone(), source.clone())
+    }
+}
+
+fn set_canonical_u64(
+    mut attrs: Map<str, str>,
+    key: str,
+    value: Option<u64>,
+    source_key: str,
+    source: str,
+) {
+    if value is .Some(number) {
+        attrs.insert(key.clone(), "${number}")
+        attrs.insert(source_key.clone(), source.clone())
+    }
+}
+
+fn set_canonical_i64(
+    mut attrs: Map<str, str>,
+    key: str,
+    value: Option<i64>,
+    source_key: str,
+    source: str,
+) {
+    if value is .Some(number) {
+        attrs.insert(key.clone(), "${number}")
+        attrs.insert(source_key.clone(), source.clone())
+    }
+}
+
 pub fn parse_event(raw: str) -> AgentEvent fails { std.json.Bad } {
-    std.json.decode<AgentEvent>(raw)?
+    let ev = std.json.decode<AgentEvent>(raw)?
+    let meta = std.json.decode<CanonicalMetadata>(raw)?
+
+    let agent_name: Option<str> = .None
+    let agent_provider: Option<str> = .None
+    if meta.agent is .Some(agent) {
+        agent_name = agent.name
+        agent_provider = agent.provider
+    }
+
+    let llm_provider: Option<str> = .None
+    let llm_model: Option<str> = .None
+    let llm_input_tokens: Option<u64> = .None
+    let llm_output_tokens: Option<u64> = .None
+    let llm_duration_ms: Option<u64> = .None
+    let llm_status: Option<str> = .None
+    if meta.llm is .Some(llm) {
+        llm_provider = llm.provider
+        llm_model = llm.model
+        llm_input_tokens = llm.input_tokens
+        llm_output_tokens = llm.output_tokens
+        llm_duration_ms = llm.duration_ms
+        llm_status = llm.status
+    }
+
+    let tool_name: Option<str> = .None
+    let tool_status: Option<str> = .None
+    let tool_duration_ms: Option<u64> = .None
+    let tool_command: Option<str> = .None
+    let tool_exit_code: Option<i64> = .None
+    if meta.tool is .Some(tool) {
+        tool_name = tool.name
+        tool_status = tool.status
+        tool_duration_ms = tool.duration_ms
+        tool_command = tool.command
+        tool_exit_code = tool.exit_code
+    }
+
+    let operation_provider: Option<str> = .None
+    let operation_status: Option<str> = .None
+    let operation_duration_ms: Option<u64> = .None
+    let operation_command: Option<str> = .None
+    let operation_exit_code: Option<i64> = .None
+    if meta.operation is .Some(operation) {
+        operation_provider = operation.provider
+        operation_status = operation.status
+        operation_duration_ms = operation.duration_ms
+        operation_command = operation.command
+        operation_exit_code = operation.exit_code
+    }
+
+    let attrs: Map<str, str> = if ev.attributes is .Some(existing) {
+        existing
+    } else {
+        Map.new()
+    }
+
+    // Apply canonical metadata from lowest to highest precedence so the
+    // documented winner overwrites both the value and its provenance.
+    // Legacy attributes remain only when no canonical field is present.
+    set_canonical_str(mut attrs, "agent_name", agent_name, "agent_name_source", "agent.name")
+    set_canonical_str(mut attrs, "tool_name", tool_name, "tool_name_source", "tool.name")
+    set_canonical_str(mut attrs, "model", llm_model, "model_source", "llm.model")
+    set_canonical_u64(mut attrs, "input_tokens", llm_input_tokens, "input_tokens_source", "llm.input_tokens")
+    set_canonical_u64(mut attrs, "output_tokens", llm_output_tokens, "output_tokens_source", "llm.output_tokens")
+
+    set_canonical_str(mut attrs, "provider", agent_provider, "provider_source", "agent.provider")
+    set_canonical_str(mut attrs, "provider", llm_provider, "provider_source", "llm.provider")
+    set_canonical_str(mut attrs, "provider", operation_provider, "provider_source", "operation.provider")
+
+    set_canonical_str(mut attrs, "operation_status", llm_status, "operation_status_source", "llm.status")
+    set_canonical_str(mut attrs, "operation_status", tool_status, "operation_status_source", "tool.status")
+    set_canonical_str(mut attrs, "operation_status", operation_status, "operation_status_source", "operation.status")
+
+    set_canonical_u64(mut attrs, "duration_ms", llm_duration_ms, "duration_ms_source", "llm.duration_ms")
+    set_canonical_u64(mut attrs, "duration_ms", tool_duration_ms, "duration_ms_source", "tool.duration_ms")
+    set_canonical_u64(mut attrs, "duration_ms", operation_duration_ms, "duration_ms_source", "operation.duration_ms")
+
+    set_canonical_str(mut attrs, "command", tool_command, "command_source", "tool.command")
+    set_canonical_str(mut attrs, "command", operation_command, "command_source", "operation.command")
+
+    set_canonical_i64(mut attrs, "exit_code", tool_exit_code, "exit_code_source", "tool.exit_code")
+    set_canonical_i64(mut attrs, "exit_code", operation_exit_code, "exit_code_source", "operation.exit_code")
+
+    AgentEvent {
+        schema_version: ev.schema_version,
+        event_id: ev.event_id.clone(),
+        project_id: ev.project_id.clone(),
+        session_id: ev.session_id.clone(),
+        trace_id: ev.trace_id.clone(),
+        span_id: ev.span_id.clone(),
+        parent_span_id: ev.parent_span_id.clone(),
+        event_type: ev.event_type.clone(),
+        timestamp: ev.timestamp.clone(),
+        attributes: .Some(move attrs),
+    }
 }
 
 pub fn parse_event_opt(raw: str) -> Option<AgentEvent> {

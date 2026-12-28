@@ -15,11 +15,19 @@ describe('AgentTrace Node SDK', () => {
       sessionId: 'sess_node',
       traceId: 'trace_node',
       eventType: 'command.executed',
-      attributes: { command: 'npm test' },
+      attributes: { command: 'legacy command' },
+      agent: { name: 'coding-agent', provider: 'custom' },
+      llm: { provider: 'example', model: 'model-1', input_tokens: 10, output_tokens: 5 },
+      tool: { name: 'terminal' },
+      operation: { status: 'error', duration_ms: 120, command: 'npm test', exit_code: 1 },
     });
     assert.equal(ev.schema_version, '1.0');
     assert.equal(ev.timestamp.endsWith('Z'), true);
-    assert.deepEqual(ev.attributes, { command: 'npm test' });
+    assert.deepEqual(ev.attributes, { command: 'legacy command' });
+    assert.equal(ev.agent.provider, 'custom');
+    assert.equal(ev.llm.input_tokens, 10);
+    assert.equal(ev.tool.name, 'terminal');
+    assert.equal(ev.operation.exit_code, 1);
   });
 
   it('emits single event and JSONL batch', async () => {

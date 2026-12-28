@@ -19,7 +19,10 @@ class OtlpMapperTests(unittest.TestCase):
                                     "endTimeUnixNano": "1735293600150000000",
                                     "status": {"code": 1},
                                     "attributes": [
-                                        {"key": "gen_ai.system", "value": {"stringValue": "anthropic"}}
+                                        {"key": "gen_ai.system", "value": {"stringValue": "anthropic"}},
+                                {"key": "gen_ai.request.model", "value": {"stringValue": "model-1"}},
+                                {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "120"}},
+                                {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "30"}}
                                     ],
                                 }
                             ]
@@ -33,6 +36,11 @@ class OtlpMapperTests(unittest.TestCase):
         self.assertEqual(events[0]["event_type"], "span.completed")
         self.assertEqual(events[0]["attributes"]["duration_ms"], "150")
         self.assertEqual(events[0]["attributes"]["source"], "opentelemetry")
+        self.assertEqual(events[0]["operation"], {"status": "success", "duration_ms": 150, "provider": "anthropic"})
+        self.assertEqual(
+            events[0]["llm"],
+            {"provider": "anthropic", "model": "model-1", "input_tokens": 120, "output_tokens": 30},
+        )
 
     def test_rejects_missing_trace_or_span_id(self) -> None:
         bad = {"resourceSpans": [{"scopeSpans": [{"spans": [{"name": "broken"}]}]}]}
