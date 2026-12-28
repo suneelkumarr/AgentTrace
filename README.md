@@ -60,7 +60,7 @@ See [Architecture Overview](docs/architecture/overview.md) and [Technical Archit
 
 ```bash
 # 1. Install toolchain prerequisites in WSL2 Ubuntu 24.04
-sudo apt-get update && sudo apt-get install -y clang lld curl sqlite3 libsqlite3-dev
+sudo apt-get update && sudo apt-get install -y clang lld curl git sqlite3 libsqlite3-dev
 
 # 2. Install Blood 0.0.25 (SHA-256 verified)
 BLOOD_VERSION="0.0.25"
@@ -85,6 +85,7 @@ docker compose -f docker/docker-compose.yml up --build
 ### 1. Build & Verify Core (`crates/agenttrace-core`)
 ```bash
 cd crates/agenttrace-core
+blood pkg fetch
 blood check && blood lint && blood test
 blood build agenttrace_core.main --release -o /tmp/agenttrace-core
 ```
@@ -94,7 +95,7 @@ blood build agenttrace_core.main --release -o /tmp/agenttrace-core
 /tmp/agenttrace-core import ../../integrations/claude-code/sample.jsonl --format claude-code --db agenttrace.db
 /tmp/agenttrace-core overview --db agenttrace.db
 /tmp/agenttrace-core inspect claude-code:demo-repo:cc_demo_01 --db agenttrace.db
-/tmp/agenttrace-core analyze cc_demo_01 --db agenttrace.db
+/tmp/agenttrace-core analyze claude-code:demo-repo:cc_demo_01 --db agenttrace.db
 ```
 
 ### 3. Start the Local Server & Dashboard

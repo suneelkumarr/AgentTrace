@@ -2,17 +2,31 @@
 
 All notable changes to AgentTrace will be documented in this file.
 
-## [0.1.0] — Unreleased (Release Candidate)
+## [0.1.0] — 2026-12-28
 
 ### Added
 - **Blood Core Engine (`crates/agenttrace-core`):**
   - Canonical v1 event parser, validator, and pre-persistence secret redactor (`normalization/`).
   - Bounded JSONL ingestion (`POST /v1/events/jsonl`) and isolated importers for Claude Code, Codex, and OpenCode (`POST /v1/import/{provider}`).
+  - Project-scoped provider session, trace, event, and span IDs to prevent cross-provider and cross-project collisions.
   - Trace correlation, `event_id` deduplication, orphan-parent detection, and span cycle detection (`correlation/`).
-  - Versioned SQLite migrations (v1 + v2 `ingested_at`), parameterized queries, session-completion monotonicity, and explicit session deletion (`storage/`, `query/`).
+  - Versioned SQLite migrations through v3, parameterized queries, session-completion monotonicity, backup/restore coverage, and explicit session deletion (`storage/`, `query/`).
   - Intelligence engine: repeated command detection, failure categorization, latency summaries, configurable dated model pricing, and session comparison (`anomaly/`, `analytics/`).
-  - Thin local HTTP API (`/v1/*`) and CLI (`init`, `serve`, `import --dry-run`, `inspect`, `export`, `sessions`, `overview`, `analyze`, `compare`, `prune`, `doctor`, `version`).
+  - Thin local HTTP API with 16 `/v1/*` routes and CLI (`init`, `serve`, `import --dry-run`, `inspect`, `export`, `sessions`, `overview`, `analyze`, `compare`, `prune`, `doctor`, `version`).
 - **Web Dashboard (`apps/dashboard`):**
-  - React + TypeScript + Mantine UI with Overview, Sessions Explorer, Traces/Errors, and Trace Detail (Span Waterfall + Span Inspector).
+  - React + TypeScript + Mantine UI with Overview, Projects, Sessions, Traces, Errors, Trace Detail, Intelligence, and Settings views.
+  - Server-side search and pagination for projects, sessions, and traces.
+- **SDKs & Integrations:**
+  - Python and Node.js SDKs, CLI wrapper, and OpenTelemetry mapper.
 - **Tooling & Docs:**
-  - Dockerfiles + `docker-compose.yml`, GitHub Actions CI, 10,000-event release benchmark (`17,953 events/sec`), `AGENTS.md` / `CLAUDE.md` SDLC constitution, and architecture/operations documentation.
+  - Dockerfiles + `docker-compose.yml`, GitHub Actions CI, API contract checks, HTTP ingestion boundary tests, architecture/operations documentation, and recorded 10,000-event benchmarks.
+
+### Security
+- Expanded pre-persistence redaction for nested payloads, prompts, tool data, authorization/cookie headers, command arguments, URL credentials, JWTs, and common secret formats.
+- Localhost binding by default; binding every interface requires explicit `--host 0.0.0.0`.
+- HTTP boundary coverage for every ingestion route, including malformed input, validation failures, invalid UTF-8, oversized bodies, duplicate idempotency, and redaction.
+
+### Known Limitations
+- Provider trace detail is session-level because provider transcripts do not consistently provide separate trace IDs or reliable operation start/end pairs.
+- Databases containing older provider IDs without the project segment are not migrated automatically; affected sessions should be deleted and re-imported or imported into a fresh database.
+- Published benchmarks are single synthetic-workload runs on the documented WSL2 environment, not competitor comparisons.

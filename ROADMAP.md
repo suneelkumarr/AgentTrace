@@ -6,14 +6,14 @@ See [8-Week Development Roadmap](docs/development/8-week-roadmap.md) and [AGENTT
 
 ## Current Status
 
-- **Current week:** Week 8 (Release `v0.1.0` readiness)
-- **Current milestone:** Release `v0.1.0` MVP
+- **Current release:** `v0.1.0` (2026-12-28)
+- **Current milestone:** Release `v0.1.0` MVP complete
 - **Pinned Blood version:** `0.0.25`
-- **Gate status:** `PASS` (Blood core `36/36` tests, `0` lint findings; Dashboard `tsc` + `4/4` Vitest + `vite build`)
+- **Gate status:** `PASS` (Blood core `51/51` tests, `0` lint findings; Dashboard `tsc` + `8/8` Vitest + `vite build`; HTTP ingestion boundary, API contract, SDK, clean-clone, and Docker end-to-end checks passed)
 
 ---
 
-## Release 0.1 — Core Observability (Built)
+## Release 0.1 — Core Observability (Released)
 
 | Feature | Description |
 |---|---|
