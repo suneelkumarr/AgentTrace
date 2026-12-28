@@ -6,6 +6,14 @@
 
 AgentTrace captures, correlates, redacts, and replays coding-agent execution locally using a high-performance **Blood** core engine, **SQLite** storage, and a **React + TypeScript + Mantine UI** dashboard.
 
+New here? Start with the [seeded demo](examples/demo/README.md) to see populated projects, sessions, traces, errors, and intelligence data without importing a real transcript. Developers should then read the [Developer Guide](docs/developer-guide.md).
+
+## Dashboard Preview
+
+![AgentTrace dashboard overview populated with seeded demo data](docs/assets/dashboard-overview.png)
+
+*Seeded demo overview showing projects, sessions, traces, error traces, spans, and events stored locally in SQLite.*
+
 ---
 
 ## Architecture
@@ -90,18 +98,20 @@ blood check && blood lint && blood test
 blood build agenttrace_core.main --release -o /tmp/agenttrace-core
 ```
 
-### 2. Import a Sample Session & Inspect It
+### 2. Seed the Demo Data & Inspect It
 ```bash
-/tmp/agenttrace-core import ../../integrations/claude-code/sample.jsonl --format claude-code --db agenttrace.db
-/tmp/agenttrace-core overview --db agenttrace.db
-/tmp/agenttrace-core inspect claude-code:demo-repo:cc_demo_01 --db agenttrace.db
-/tmp/agenttrace-core analyze claude-code:demo-repo:cc_demo_01 --db agenttrace.db
+cd ../..
+bash scripts/seed-demo.sh /tmp/agenttrace-core demo.db
+/tmp/agenttrace-core inspect demo:web:trace_auth_fix --db demo.db
+/tmp/agenttrace-core analyze demo:web:session_auth_fix --db demo.db
 ```
+
+The seed script imports the synthetic canonical demo dataset plus the bundled Claude Code, Codex, and OpenCode samples. See [`examples/demo/README.md`](examples/demo/README.md) for details.
 
 ### 3. Start the Local Server & Dashboard
 ```bash
 # Terminal 1 (WSL2 Ubuntu):
-/tmp/agenttrace-core serve --db agenttrace.db --port 8080
+/tmp/agenttrace-core serve --db demo.db --port 8080
 
 # Terminal 2 (Dashboard):
 cd apps/dashboard && npm install && npm run dev
@@ -134,6 +144,7 @@ See [Integrations Guide](docs/integrations/README.md).
 
 ## Roadmap & Contributing
 
+- [Developer Guide](docs/developer-guide.md) · [Seeded Demo](examples/demo/README.md) · [Architecture Overview](docs/architecture/overview.md)
 - [Roadmap](ROADMAP.md) · [8-Week Engineering & SDLC Roadmap](docs/development/AGENTTRACE_8_WEEK_ROADMAP.md) · [8-Week Implementation Plan](docs/architecture/implementation-plan.md)
 - [Contributing Guide](CONTRIBUTING.md) · [Engineering Constitution](AGENTS.md) · [Security Policy](SECURITY.md)
 - **License:** [Apache-2.0](LICENSE)
