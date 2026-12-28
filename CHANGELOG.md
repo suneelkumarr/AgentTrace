@@ -12,6 +12,7 @@ All notable changes to AgentTrace will be documented in this file.
 - Hardened dashboard accessibility with a skip link, correct heading order, live result and refresh feedback, labelled visualizations and tables, larger targets, and keyboard navigation for the span waterfall; lazy-loaded non-overview views and documented the design system.
 - Added a live merged log and trace stream backed by `GET /v1/events`, with two-second polling, pause/resume, project/category/search filters, new-event highlighting, trace drill-down, and background refresh for overview, project, session, trace, and trace-detail views.
 - Added a complete live integration demo with multi-service Python and Node producers, integration snippets for SDK, HTTP, and JSONL ingestion, and guidance for IDs, attributes, redaction, and fail-open emission.
+- Improved the Live stream's stale-core error message so a missing `GET /v1/events` route explains that `agenttrace-core` needs to be rebuilt and restarted.
 
 ## [0.1.0] — 2026-12-28
 

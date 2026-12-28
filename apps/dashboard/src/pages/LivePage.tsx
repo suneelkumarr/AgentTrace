@@ -6,7 +6,7 @@ import {
 } from '@tabler/icons-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState, formatDateTime, formatDurationMs, MetricCard, PageHeader } from '../components/ui';
-import { fetchEvents, fetchProjects } from '../services/api';
+import { ApiClientError, fetchEvents, fetchProjects } from '../services/api';
 import type { EventRecord, ProjectSummary } from '../types/trace';
 
 type Category = 'all' | 'errors' | 'llm' | 'tools' | 'files' | 'commands' | 'lifecycle';
@@ -100,7 +100,11 @@ export function LivePage({ onSelectTrace }: { onSelectTrace: (traceId: string) =
         window.setTimeout(() => setNewIds(new Set()), 4000);
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to load live events');
+      setError(
+        err instanceof ApiClientError && err.status === 404
+          ? 'The running AgentTrace core does not expose GET /v1/events yet. Rebuild and restart agenttrace-core, then retry.'
+          : err instanceof Error ? err.message : 'Failed to load live events',
+      );
     } finally {
       inFlightRef.current = false;
       setLoading(false);
