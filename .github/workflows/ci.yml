@@ -32,6 +32,7 @@ jobs:
       - name: Check, Lint, Test, and Build
         working-directory: crates/agenttrace-core
         run: |
+          blood pkg fetch
           blood check
           blood lint
           blood test
