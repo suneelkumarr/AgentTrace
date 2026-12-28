@@ -1,42 +1,30 @@
-import { useEffect, useState } from 'react';
-import {
-  fetchHealth,
-  fetchOverview,
-  fetchProjects,
-  fetchSessions,
-  fetchTraces,
-} from '../services/api';
-import type {
-  HealthResponse,
-  OverviewMetrics,
-  ProjectSummary,
-  SessionSummary,
-  TraceSummary,
-} from '../types/trace';
+import { useCallback, useEffect, useState } from 'react';
+import { fetchHealth, fetchOverview } from '../services/api';
+import type { HealthResponse, OverviewMetrics } from '../types/trace';
 
 export function useAgentTraceData() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<OverviewMetrics | null>(null);
-  const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [traces, setTraces] = useState<TraceSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const refreshOverview = useCallback(async () => {
+    try {
+      setMetrics(await fetchOverview());
+      setLoadError(null);
+    } catch (err: unknown) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load overview');
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
 
-    Promise.allSettled([
-      fetchHealth(),
-      fetchOverview(),
-      fetchProjects(100, 0),
-      fetchSessions({ limit: 100 }),
-      fetchTraces({ limit: 100 }),
-    ])
-      .then(([healthRes, overviewRes, projectsRes, sessionsRes, tracesRes]) => {
+    Promise.allSettled([fetchHealth(), fetchOverview()])
+      .then(([healthRes, overviewRes]) => {
         if (cancelled) return;
 
         if (healthRes.status === 'fulfilled') {
@@ -60,10 +48,6 @@ export function useAgentTraceData() {
               : 'Failed to load overview',
           );
         }
-
-        if (projectsRes.status === 'fulfilled') setProjects(projectsRes.value);
-        if (sessionsRes.status === 'fulfilled') setSessions(sessionsRes.value);
-        if (tracesRes.status === 'fulfilled') setTraces(tracesRes.value);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -78,12 +62,8 @@ export function useAgentTraceData() {
     health,
     healthError,
     metrics,
-    projects,
-    sessions,
-    setSessions,
-    traces,
-    setTraces,
     loading,
     loadError,
+    refreshOverview,
   };
 }

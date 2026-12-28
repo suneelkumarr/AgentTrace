@@ -33,4 +33,8 @@ Write-Host "=== 5. API Contract Check ==="
 node "d:\AgentTrace\scripts\check-api-contract.mjs"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Write-Host "=== 6. HTTP Ingestion Boundary (WSL2 Ubuntu-24.04) ==="
+wsl -d Ubuntu-24.04 -u root -- bash -lc "cd /mnt/d/AgentTrace && bash scripts/test-http-boundary.sh"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Write-Host "ALL VERIFICATION SUITES PASSED."

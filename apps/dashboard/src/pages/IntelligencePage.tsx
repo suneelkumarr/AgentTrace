@@ -1,25 +1,14 @@
-import { Alert, Badge, Card, Group, Select, SimpleGrid, Skeleton, Stack, Table, Text, Title } from '@mantine/core';
+import { Alert, Badge, Card, Group, SimpleGrid, Skeleton, Stack, Table, Text, Title } from '@mantine/core';
 import { useEffect, useState } from 'react';
+import { SessionPicker } from '../components/SessionPicker';
 import { fetchSessionIntelligence } from '../services/api';
-import type { SessionIntelligence, SessionSummary } from '../types/trace';
+import type { SessionIntelligence } from '../types/trace';
 
-interface IntelligencePageProps {
-  sessions: SessionSummary[];
-}
-
-export function IntelligencePage({ sessions }: IntelligencePageProps) {
-  const [selectedSession, setSelectedSession] = useState<string | null>(
-    sessions[0]?.id ?? null,
-  );
+export function IntelligencePage() {
+  const [selectedSession, setSelectedSession] = useState<string | null>(null);
   const [intel, setIntel] = useState<SessionIntelligence | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!selectedSession && sessions[0]?.id) {
-      setSelectedSession(sessions[0].id);
-    }
-  }, [sessions, selectedSession]);
 
   useEffect(() => {
     if (!selectedSession) return;
@@ -45,14 +34,14 @@ export function IntelligencePage({ sessions }: IntelligencePageProps) {
 
   return (
     <Stack gap="md">
-      <Group justify="space-between">
+      <Group justify="space-between" align="flex-start" wrap="wrap">
         <Title order={3}>Session Intelligence</Title>
-        <Select
-          placeholder="Select session"
-          data={sessions.map((s) => ({ value: s.id, label: `${s.id} (${s.project_id})` }))}
+        <SessionPicker
           value={selectedSession}
           onChange={setSelectedSession}
-          w={320}
+          placeholder="Search and select session"
+          autoSelectFirst
+          width={380}
         />
       </Group>
 

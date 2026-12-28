@@ -21,5 +21,5 @@ AgentTrace provides isolated, format-specific importers that normalize coding-ag
 
 ```bash
 agenttrace-core import integrations/claude-code/sample.jsonl --format claude-code --db agenttrace.db
-agenttrace-core inspect cc_demo_01 --db agenttrace.db
+agenttrace-core inspect claude-code:demo-repo:cc_demo_01 --db agenttrace.db
 ```

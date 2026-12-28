@@ -21,7 +21,7 @@
 
 ## Lifecycle & Timestamp Rules
 
-- **Scoped provider IDs:** Imported `event_id`, `session_id`, `trace_id`, `span_id`, and `parent_span_id` are prefixed with `<provider>:` (`claude-code:`, `codex:`, `opencode:`) to prevent cross-provider ID collisions.
+- **Scoped provider IDs:** Provider `session_id`/`trace_id` values use `<provider>:<project_id>:<provider_session_id>`; provider `event_id`/`span_id`/`parent_span_id` values additionally append `:<provider_event_id>`. Canonical IDs remain producer-owned and are not rewritten. See [ADR-002](architecture/adr-002-identity-and-trace-granularity.md).
 - **Event-time bounds:** `started_at` and `ended_at` on `sessions`, `traces`, and `spans` are computed via `MIN(timestamp)` and `MAX(timestamp)` across all persisted events, never insertion order.
 - **Session lifecycle:** `active` → `interrupted` (unless `completed`) → `completed` (terminal).
 - **Trace lifecycle:** `ok` → `error` (terminal).

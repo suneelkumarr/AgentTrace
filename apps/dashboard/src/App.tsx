@@ -15,18 +15,8 @@ export function App() {
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
 
-  const {
-    health,
-    healthError,
-    metrics,
-    projects,
-    sessions,
-    setSessions,
-    traces,
-    setTraces,
-    loading,
-    loadError,
-  } = useAgentTraceData();
+  const { health, healthError, metrics, loading, loadError, refreshOverview } =
+    useAgentTraceData();
 
   const handleSelectTab = (tab: NavTab) => {
     setSelectedTraceId(null);
@@ -51,9 +41,6 @@ export function App() {
         <OverviewPage metrics={metrics} loading={loading} error={loadError} />
       ) : activeTab === 'projects' ? (
         <ProjectsPage
-          projects={projects}
-          loading={loading}
-          error={loadError}
           onSelectProject={(pid) => {
             setProjectFilter(pid);
             setActiveTab('sessions');
@@ -61,7 +48,6 @@ export function App() {
         />
       ) : activeTab === 'sessions' ? (
         <SessionsPage
-          initialSessions={sessions}
           projectFilter={projectFilter}
           onClearProjectFilter={() => setProjectFilter(null)}
           onSelectSession={(sid) => {
@@ -72,27 +58,23 @@ export function App() {
       ) : activeTab === 'errors' ? (
         <TracesPage
           title="Error Traces"
-          initialTraces={traces.filter((t) => t.status === 'error')}
           sessionFilter={null}
           forcedStatus="error"
           onClearSessionFilter={() => setSessionFilter(null)}
           onSelectTrace={setSelectedTraceId}
         />
       ) : activeTab === 'intelligence' ? (
-        <IntelligencePage sessions={sessions} />
+        <IntelligencePage />
       ) : activeTab === 'settings' ? (
         <SettingsPage
           health={health}
-          sessions={sessions}
-          onSessionDeleted={(sid) => {
-            setSessions((prev) => prev.filter((s) => s.id !== sid));
-            setTraces((prev) => prev.filter((t) => t.session_id !== sid));
+          onSessionDeleted={() => {
+            void refreshOverview();
           }}
         />
       ) : (
         <TracesPage
           title="Traces"
-          initialTraces={traces}
           sessionFilter={sessionFilter}
           onClearSessionFilter={() => setSessionFilter(null)}
           onSelectTrace={setSelectedTraceId}

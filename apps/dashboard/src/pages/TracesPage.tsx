@@ -21,7 +21,6 @@ const PAGE_SIZE = 20;
 
 interface TracesPageProps {
   title: string;
-  initialTraces: TraceSummary[];
   sessionFilter: string | null;
   forcedStatus?: string;
   onClearSessionFilter: () => void;
@@ -30,7 +29,6 @@ interface TracesPageProps {
 
 export function TracesPage({
   title,
-  initialTraces,
   sessionFilter,
   forcedStatus,
   onClearSessionFilter,
@@ -40,7 +38,7 @@ export function TracesPage({
   const [debouncedSearch] = useDebouncedValue(search, 250);
   const [statusFilter, setStatusFilter] = useState(forcedStatus ?? 'all');
   const [page, setPage] = useState(0);
-  const [traces, setTraces] = useState<TraceSummary[]>(initialTraces);
+  const [traces, setTraces] = useState<TraceSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

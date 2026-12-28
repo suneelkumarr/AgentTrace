@@ -4,6 +4,8 @@ import {
   deleteSession,
   fetchProjects,
   fetchSessionIntelligence,
+  fetchSessions,
+  fetchTraces,
   getExportTraceUrl,
 } from './api';
 
@@ -59,5 +61,32 @@ describe('api client', () => {
     );
 
     await expect(fetchSessionIntelligence('missing')).rejects.toThrowError(ApiClientError);
+  });
+
+  it('builds server-side search and pagination queries', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        if (url.startsWith('/v1/projects')) {
+          return new Response(JSON.stringify({ projects: [] }), { status: 200 });
+        }
+        if (url.startsWith('/v1/sessions')) {
+          return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ traces: [] }), { status: 200 });
+      }),
+    );
+
+    await fetchProjects({ q: 'billing app', limit: 20, offset: 40 });
+    await fetchSessions({ q: 'claude-code:billing-app:s1', limit: 20, offset: 0 });
+    await fetchTraces({ status: 'error', q: 'trace 1', limit: 20, offset: 20 });
+
+    expect(urls).toEqual([
+      '/v1/projects?q=billing+app&limit=20&offset=40',
+      '/v1/sessions?q=claude-code%3Abilling-app%3As1&limit=20&offset=0',
+      '/v1/traces?status=error&q=trace+1&limit=20&offset=20',
+    ]);
   });
 });
