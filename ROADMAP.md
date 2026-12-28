@@ -6,10 +6,10 @@ See [8-Week Development Roadmap](docs/development/8-week-roadmap.md) and [AGENTT
 
 ## Current Status
 
-- **Current release:** `v0.1.0` (2026-12-28)
-- **Current milestone:** Release `v0.1.0` MVP complete
+- **Current release:** `v0.2.0` (2026-12-28)
+- **Current milestone:** Release `v0.2.0` canonical event contract and analytics hardening complete
 - **Pinned Blood version:** `0.0.25`
-- **Gate status:** `PASS` (Blood core `51/51` tests, `0` lint findings; Dashboard `tsc` + `8/8` Vitest + `vite build`; HTTP ingestion boundary, API contract, SDK, clean-clone, and Docker end-to-end checks passed)
+- **Gate status:** `PASS` (Blood core `57/57` tests, `0` lint findings; Dashboard `tsc` + `9/9` Vitest + `vite build`; HTTP ingestion boundary, API contract, and SDK checks passed)
 
 ---
 
@@ -26,7 +26,7 @@ See [8-Week Development Roadmap](docs/development/8-week-roadmap.md) and [AGENTT
 | Local storage | Persist trace history in SQLite (`bsqlite`) with versioned migrations |
 | CLI | `init`, `serve`, `import`, `inspect`, `export`, `sessions`, `overview`, `analyze`, `compare`, `prune`, `doctor`, `version` |
 
-## Release 0.2 — Coding Agent Intelligence
+## Release 0.2 — Coding Agent Intelligence (Released)
 
 - Claude Code session importer *(v1 JSONL importer implemented)*
 - Codex session importer *(v1 JSONL importer implemented)*

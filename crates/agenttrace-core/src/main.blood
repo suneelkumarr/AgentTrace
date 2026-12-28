@@ -66,7 +66,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
     }
 
     if cmd == "version" || cmd == "--version" || cmd == "-V" {
-        write_line("agenttrace-core 0.1.0 (blood 0.0.25)")
+        write_line("agenttrace-core 0.2.0 (blood 0.0.25)")
         return 0
     }
 

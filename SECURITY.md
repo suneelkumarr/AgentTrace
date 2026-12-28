@@ -1,6 +1,6 @@
 # Security Policy
 
-## Security & Privacy Guarantees (v0.1.0)
+## Security & Privacy Guarantees (v0.2.0)
 
 AgentTrace is designed as a **local-first** forensic debugger:
 
@@ -9,7 +9,7 @@ AgentTrace is designed as a **local-first** forensic debugger:
 - **Parameterized SQL:** All SQLite queries in `crates/agenttrace-core` use `bsqlite` parameter bindings (`exec_params`, `query_params`).
 - **Bounded ingestion:** JSONL ingestion enforces a configurable `max_lines` limit, list queries clamp `limit` to `1..=500`, and oversized HTTP ingestion bodies are rejected with `413`.
 - **HTTP ingestion boundary tests:** `scripts/test-http-boundary.sh` covers every ingestion route (`POST /v1/events`, `POST /v1/traces`, `POST /v1/events/jsonl`, and `POST /v1/import/{canonical,claude-code,codex,opencode}`) for valid ingestion, duplicate idempotency, malformed input, validation failures, invalid UTF-8, oversized bodies, and pre-persistence redaction.
-- **Blood pre-alpha notice:** Blood's `std.crypto`, `tls`, and `http.tls` modules are unaudited/pre-alpha and are **not** used in AgentTrace `v0.1.0`.
+- **Blood pre-alpha notice:** Blood's `std.crypto`, `tls`, and `http.tls` modules are unaudited/pre-alpha and are **not** used in AgentTrace `v0.2.0`.
 
 ## Reporting a Vulnerability
 

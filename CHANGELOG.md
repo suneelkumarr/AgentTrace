@@ -4,6 +4,8 @@ All notable changes to AgentTrace will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-28
+
 ### Added
 - Seeded synthetic demo dataset, idempotent demo seed script, real dashboard screenshot, and developer guide.
 - Reproducible 100,000- and 1,000,000-event scale benchmark covering chunked CLI import, HTTP ingestion, query latency, database size, memory, cold start, and dashboard-style API load.

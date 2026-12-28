@@ -151,7 +151,7 @@ pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, st
             1 => http.Response.json(200, HealthResponse {
                 status: "ok",
                 service: "agenttrace-core",
-                version: "0.1.0",
+                version: "0.2.0",
             })
             2 => {
                 let raw_ev = req.json<agenttrace_core.parser.AgentEvent>() catch {
