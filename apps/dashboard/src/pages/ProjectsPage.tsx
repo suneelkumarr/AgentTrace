@@ -1,27 +1,14 @@
-import {
-  Alert,
-  Button,
-  Group,
-  Skeleton,
-  Stack,
-  Table,
-  Text,
-  TextInput,
-  Title,
-} from '@mantine/core';
+import { ActionIcon, Alert, Badge, Button, Group, Paper, Skeleton, Stack, Table, Text, TextInput, ThemeIcon } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { IconSearch } from '@tabler/icons-react';
+import { IconAlertTriangle, IconArrowRight, IconDatabase, IconFolder, IconSearch, IconX } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
+import { EmptyState, IdText, PageHeader, PaginationControls } from '../components/ui';
 import { fetchProjects } from '../services/api';
 import type { ProjectSummary } from '../types/trace';
 
 const PAGE_SIZE = 20;
 
-interface ProjectsPageProps {
-  onSelectProject: (projectId: string) => void;
-}
-
-export function ProjectsPage({ onSelectProject }: ProjectsPageProps) {
+export function ProjectsPage({ onSelectProject }: { onSelectProject: (projectId: string) => void }) {
   const [search, setSearch] = useState('');
   const [debouncedSearch] = useDebouncedValue(search, 250);
   const [page, setPage] = useState(0);
@@ -29,117 +16,62 @@ export function ProjectsPage({ onSelectProject }: ProjectsPageProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setPage(0);
-  }, [debouncedSearch]);
-
+  useEffect(() => { setPage(0); }, [debouncedSearch]);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    fetchProjects({
-      q: debouncedSearch.trim() || undefined,
-      limit: PAGE_SIZE,
-      offset: page * PAGE_SIZE,
-    })
-      .then((rows) => {
-        if (!cancelled) setProjects(rows);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to load projects');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+    fetchProjects({ q: debouncedSearch.trim() || undefined, limit: PAGE_SIZE, offset: page * PAGE_SIZE })
+      .then((rows) => { if (!cancelled) setProjects(rows); })
+      .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load projects'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [debouncedSearch, page]);
 
   return (
-    <Stack gap="md">
-      <Group justify="space-between" wrap="wrap">
-        <Group gap="xs">
-          <Title order={3}>Projects</Title>
-          <Text size="sm" c="dimmed">
-            Local workspace projects
-          </Text>
+    <Stack gap='lg'>
+      <PageHeader eyebrow='Workspace' title='Projects' description='Projects represented in local AgentTrace storage. Open one to inspect its coding-agent sessions.' />
+      <Paper withBorder p='sm' className='toolbar-card'>
+        <Group justify='space-between' wrap='wrap'>
+          <TextInput
+            aria-label='Search projects'
+            placeholder='Search projects…'
+            leftSection={<IconSearch size={15} />}
+            rightSection={search ? <ActionIcon variant='subtle' color='gray' aria-label='Clear search' onClick={() => setSearch('')}><IconX size={14} /></ActionIcon> : undefined}
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            flex={1}
+            maw={440}
+            miw={240}
+          />
+          <Text size='xs' c='dimmed'>{projects.length} shown · server-side search</Text>
         </Group>
-        <TextInput
-          placeholder="Search projects (server)..."
-          leftSection={<IconSearch size={14} />}
-          value={search}
-          onChange={(e) => setSearch(e.currentTarget.value)}
-          w={260}
-        />
-      </Group>
-
-      {error && (
-        <Alert color="red" title="Failed to load projects">
-          {error}
-        </Alert>
-      )}
-
+      </Paper>
+      {error && <Alert color='red' icon={<IconAlertTriangle size={18} />} title='Failed to load projects'>{error}</Alert>}
       {loading ? (
-        <Stack gap="xs">
-          <Skeleton height={36} />
-          <Skeleton height={36} />
-          <Skeleton height={36} />
-        </Stack>
+        <Paper withBorder p='lg' className='surface-card'><Stack gap='sm'><Skeleton height={42} /><Skeleton height={42} /><Skeleton height={42} /></Stack></Paper>
       ) : projects.length === 0 ? (
-        <Text c="dimmed" size="sm">
-          No matching projects found.
-        </Text>
+        <EmptyState icon={<IconFolder size={22} />} title='No projects found' description={search ? 'Try a different search term.' : 'Import a coding-agent session or seed the demo data to create the first project.'} />
       ) : (
-        <Table striped highlightOnHover withTableBorder>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Project ID</Table.Th>
-              <Table.Th>Name</Table.Th>
-              <Table.Th />
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {projects.map((p) => (
-              <Table.Tr key={p.id}>
-                <Table.Td ff="monospace">{p.id}</Table.Td>
-                <Table.Td>{p.name}</Table.Td>
-                <Table.Td>
-                  <Button size="xs" variant="subtle" onClick={() => onSelectProject(p.id)}>
-                    View Sessions
-                  </Button>
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
+        <Paper withBorder p={0} className='surface-card' style={{ overflow: 'hidden' }}>
+          <Table.ScrollContainer minWidth={760}>
+            <Table className='data-table' highlightOnHover verticalSpacing='sm' horizontalSpacing='lg'>
+              <Table.Thead><Table.Tr><Table.Th>Project</Table.Th><Table.Th>Project ID</Table.Th><Table.Th>Storage</Table.Th><Table.Th ta='right'>Action</Table.Th></Table.Tr></Table.Thead>
+              <Table.Tbody>
+                {projects.map((project) => (
+                  <Table.Tr key={project.id}>
+                    <Table.Td><Group gap='sm' wrap='nowrap'><ThemeIcon size={34} radius='md' variant='light' color='brand'><IconFolder size={17} /></ThemeIcon><Text fw={650} truncate>{project.name}</Text></Group></Table.Td>
+                    <Table.Td><IdText value={project.id} /></Table.Td>
+                    <Table.Td><Badge variant='light' color='gray' leftSection={<IconDatabase size={12} />}>Local SQLite</Badge></Table.Td>
+                    <Table.Td ta='right'><Button size='xs' variant='light' rightSection={<IconArrowRight size={14} />} onClick={() => onSelectProject(project.id)}>View sessions</Button></Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+        </Paper>
       )}
-
-      <Group justify="space-between">
-        <Text size="xs" c="dimmed">
-          Page {page + 1} · Showing {projects.length} items
-        </Text>
-        <Group gap="xs">
-          <Button
-            size="xs"
-            variant="default"
-            disabled={page === 0}
-            onClick={() => setPage((p) => p - 1)}
-          >
-            Previous
-          </Button>
-          <Button
-            size="xs"
-            variant="default"
-            disabled={projects.length < PAGE_SIZE}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Next
-          </Button>
-        </Group>
-      </Group>
+      <PaginationControls page={page} count={projects.length} pageSize={PAGE_SIZE} label='projects' onPageChange={setPage} />
     </Stack>
   );
 }

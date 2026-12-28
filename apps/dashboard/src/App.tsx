@@ -14,9 +14,7 @@ export function App() {
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
-
-  const { health, healthError, metrics, loading, loadError, refreshOverview } =
-    useAgentTraceData();
+  const { health, healthError, metrics, loading, loadError, refreshOverview } = useAgentTraceData();
 
   const handleSelectTab = (tab: NavTab) => {
     setSelectedTraceId(null);
@@ -28,57 +26,40 @@ export function App() {
   return (
     <DashboardLayout
       activeTab={activeTab}
+      selectedTraceId={selectedTraceId}
+      metrics={metrics}
       onSelectTab={handleSelectTab}
       health={health}
       healthError={healthError}
     >
       {selectedTraceId ? (
-        <TraceDetailPage
-          traceId={selectedTraceId}
-          onBack={() => setSelectedTraceId(null)}
-        />
+        <TraceDetailPage traceId={selectedTraceId} onBack={() => setSelectedTraceId(null)} />
       ) : activeTab === 'overview' ? (
-        <OverviewPage metrics={metrics} loading={loading} error={loadError} />
-      ) : activeTab === 'projects' ? (
-        <ProjectsPage
-          onSelectProject={(pid) => {
-            setProjectFilter(pid);
-            setActiveTab('sessions');
-          }}
+        <OverviewPage
+          metrics={metrics}
+          loading={loading}
+          error={loadError}
+          health={health}
+          healthError={healthError}
+          onNavigate={handleSelectTab}
+          onRefresh={refreshOverview}
         />
+      ) : activeTab === 'projects' ? (
+        <ProjectsPage onSelectProject={(pid) => { setProjectFilter(pid); setActiveTab('sessions'); }} />
       ) : activeTab === 'sessions' ? (
         <SessionsPage
           projectFilter={projectFilter}
           onClearProjectFilter={() => setProjectFilter(null)}
-          onSelectSession={(sid) => {
-            setSessionFilter(sid);
-            setActiveTab('traces');
-          }}
+          onSelectSession={(sid) => { setSessionFilter(sid); setActiveTab('traces'); }}
         />
       ) : activeTab === 'errors' ? (
-        <TracesPage
-          title="Error Traces"
-          sessionFilter={null}
-          forcedStatus="error"
-          onClearSessionFilter={() => setSessionFilter(null)}
-          onSelectTrace={setSelectedTraceId}
-        />
+        <TracesPage title='Error Traces' sessionFilter={null} forcedStatus='error' onClearSessionFilter={() => setSessionFilter(null)} onSelectTrace={setSelectedTraceId} />
       ) : activeTab === 'intelligence' ? (
         <IntelligencePage />
       ) : activeTab === 'settings' ? (
-        <SettingsPage
-          health={health}
-          onSessionDeleted={() => {
-            void refreshOverview();
-          }}
-        />
+        <SettingsPage health={health} onSessionDeleted={() => { void refreshOverview(); }} />
       ) : (
-        <TracesPage
-          title="Traces"
-          sessionFilter={sessionFilter}
-          onClearSessionFilter={() => setSessionFilter(null)}
-          onSelectTrace={setSelectedTraceId}
-        />
+        <TracesPage title='Traces' sessionFilter={sessionFilter} onClearSessionFilter={() => setSessionFilter(null)} onSelectTrace={setSelectedTraceId} />
       )}
     </DashboardLayout>
   );

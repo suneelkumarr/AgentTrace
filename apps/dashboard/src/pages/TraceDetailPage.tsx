@@ -1,22 +1,21 @@
-import { Alert, Badge, Button, Grid, Group, Skeleton, Stack, Text, Title } from '@mantine/core';
-import { IconArrowLeft, IconDownload } from '@tabler/icons-react';
+import { Alert, Button, Grid, Group, Paper, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core';
+import { IconActivity, IconAlertTriangle, IconArrowLeft, IconClock, IconDownload, IconRefresh, IconStack2 } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 import { SpanInspector } from '../components/SpanInspector';
 import { SpanWaterfall } from '../components/SpanWaterfall';
+import { formatDateTime, formatNumber, IdText, MetricCard, PageHeader, StatusBadge } from '../components/ui';
 import { fetchTraceDetail, getExportTraceUrl } from '../services/api';
 import { buildSpanTreeRows } from '../services/spanTree';
 import type { TraceDetail } from '../types/trace';
 
-interface TraceDetailPageProps {
-  traceId: string;
-  onBack: () => void;
-}
+interface TraceDetailPageProps { traceId: string; onBack: () => void; }
 
 export function TraceDetailPage({ traceId, onBack }: TraceDetailPageProps) {
   const [detail, setDetail] = useState<TraceDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -26,98 +25,76 @@ export function TraceDetailPage({ traceId, onBack }: TraceDetailPageProps) {
       .then((data) => {
         if (cancelled) return;
         setDetail(data);
-        setSelectedSpanId(data.spans[0]?.id ?? null);
+        setSelectedSpanId((current) => current && data.spans.some((span) => span.id === current) ? current : data.spans[0]?.id ?? null);
       })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Failed to load trace details');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [traceId]);
+      .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load trace details'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [traceId, refreshKey]);
 
-  const rows = useMemo(() => {
-    if (!detail) return [];
-    return buildSpanTreeRows(detail.spans, detail.events);
-  }, [detail]);
-
-  const selectedRow = useMemo(
-    () => rows.find((r) => r.span.id === selectedSpanId) ?? null,
-    [rows, selectedSpanId],
-  );
+  const rows = useMemo(() => detail ? buildSpanTreeRows(detail.spans, detail.events) : [], [detail]);
+  const selectedRow = useMemo(() => rows.find((row) => row.span.id === selectedSpanId) ?? null, [rows, selectedSpanId]);
+  const errorSignals = detail ? detail.spans.filter((span) => span.status === 'error').length + detail.events.filter((event) => event.event_type.includes('failed') || event.event_type === 'exception.raised').length : 0;
 
   return (
-    <Stack gap="md">
-      <Group justify="space-between">
-        <Group gap="xs">
-          <Button
-            variant="subtle"
-            size="xs"
-            leftSection={<IconArrowLeft size={14} />}
-            onClick={onBack}
-          >
-            Back
-          </Button>
-          <Title order={3} ff="monospace">
-            {traceId}
-          </Title>
-          {detail && (
-            <Badge color={detail.trace.status === 'error' ? 'red' : 'teal'}>
-              {detail.trace.status}
-            </Badge>
+    <Stack gap='lg'>
+      <Stack gap='sm'>
+        <Group><Button variant='subtle' size='xs' leftSection={<IconArrowLeft size={14} />} onClick={onBack}>Back to traces</Button></Group>
+        <PageHeader
+          eyebrow='Trace detail'
+          title='Execution waterfall'
+          description='Inspect parent-child spans, attached events, and the redacted attributes stored locally.'
+          actions={(
+            <>
+              <Button variant='default' leftSection={<IconRefresh size={15} />} loading={loading} onClick={() => setRefreshKey((key) => key + 1)}>Refresh</Button>
+              <Button component='a' href={getExportTraceUrl(traceId)} download={`trace-${traceId}.json`} variant='light' leftSection={<IconDownload size={15} />}>Export JSON</Button>
+            </>
           )}
-        </Group>
-        <Group gap="xs">
-          {detail && (
-            <Text size="xs" c="dimmed" ff="monospace">
-              Session: {detail.trace.session_id} · Started: {detail.trace.started_at}
-            </Text>
-          )}
-          <Button
-            component="a"
-            href={getExportTraceUrl(traceId)}
-            download={`trace-${traceId}.json`}
-            size="xs"
-            variant="light"
-            leftSection={<IconDownload size={14} />}
-          >
-            Export JSON
-          </Button>
-        </Group>
-      </Group>
+        />
+        <Paper withBorder p='md' className='surface-card'>
+          <Group justify='space-between' wrap='wrap' gap='md'>
+            <Stack gap={3} miw={0}>
+              <Text size='xs' c='dimmed' tt='uppercase' fw={700}>Trace ID</Text>
+              <IdText value={traceId} maxWidth={620} />
+            </Stack>
+            {detail && (
+              <Group gap='lg' wrap='wrap'>
+                <Stack gap={3}><Text size='xs' c='dimmed' tt='uppercase' fw={700}>Status</Text><StatusBadge status={detail.trace.status} /></Stack>
+                <Stack gap={3}><Text size='xs' c='dimmed' tt='uppercase' fw={700}>Session</Text><IdText value={detail.trace.session_id} maxWidth={340} /></Stack>
+                <Stack gap={3}><Text size='xs' c='dimmed' tt='uppercase' fw={700}>Started</Text><Text size='sm' title={detail.trace.started_at}>{formatDateTime(detail.trace.started_at)}</Text></Stack>
+              </Group>
+            )}
+          </Group>
+        </Paper>
+      </Stack>
 
       {error && (
-        <Alert color="red" title="Failed to load trace">
-          {error}
+        <Alert color='red' icon={<IconAlertTriangle size={18} />} title='Failed to load trace'>
+          <Stack gap='sm'><Text size='sm'>{error}</Text><Group><Button size='xs' color='red' variant='light' onClick={() => setRefreshKey((key) => key + 1)}>Retry</Button></Group></Stack>
         </Alert>
       )}
 
-      {loading ? (
-        <Stack gap="xs">
-          <Skeleton height={48} />
-          <Skeleton height={48} />
-        </Stack>
-      ) : (
-        <Grid gutter="md">
-          <Grid.Col span={{ base: 12, md: 7 }}>
-            <Stack gap="xs">
-              <Title order={5}>Span Waterfall ({rows.length})</Title>
-              <SpanWaterfall
-                rows={rows}
-                selectedSpanId={selectedSpanId}
-                onSelectSpan={setSelectedSpanId}
-              />
-            </Stack>
-          </Grid.Col>
-          <Grid.Col span={{ base: 12, md: 5 }}>
-            <SpanInspector row={selectedRow} />
-          </Grid.Col>
-        </Grid>
-      )}
+      {loading && !detail ? (
+        <Stack gap='md'><SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing='md'><Skeleton height={118} /><Skeleton height={118} /><Skeleton height={118} /><Skeleton height={118} /></SimpleGrid><Skeleton height={360} /></Stack>
+      ) : detail ? (
+        <>
+          <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing='md'>
+            <MetricCard label='Spans' value={formatNumber(detail.spans.length)} detail='Parent-child execution nodes' icon={<IconStack2 size={19} />} tone='violet' />
+            <MetricCard label='Events' value={formatNumber(detail.events.length)} detail='Validated records in this trace' icon={<IconActivity size={19} />} />
+            <MetricCard label='Error signals' value={formatNumber(errorSignals)} detail={errorSignals > 0 ? 'Failed spans or exception events' : 'No failure signals detected'} icon={<IconAlertTriangle size={19} />} tone={errorSignals > 0 ? 'red' : 'teal'} />
+            <MetricCard label='Started' value={<Text size='lg' fw={760}>{formatDateTime(detail.trace.started_at)}</Text>} detail='Stored timestamp in UTC' icon={<IconClock size={19} />} tone='amber' />
+          </SimpleGrid>
+          <Grid gutter='md' align='flex-start'>
+            <Grid.Col span={{ base: 12, lg: 7 }}>
+              <Stack gap='sm'>
+                <Group justify='space-between'><Title order={4}>Span waterfall</Title><Text size='xs' c='dimmed'>{rows.length} spans · select one to inspect</Text></Group>
+                <SpanWaterfall rows={rows} selectedSpanId={selectedSpanId} onSelectSpan={setSelectedSpanId} />
+              </Stack>
+            </Grid.Col>
+            <Grid.Col span={{ base: 12, lg: 5 }}><SpanInspector row={selectedRow} /></Grid.Col>
+          </Grid>
+        </>
+      ) : null}
     </Stack>
   );
 }

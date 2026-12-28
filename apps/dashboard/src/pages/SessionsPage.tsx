@@ -1,7 +1,8 @@
-import { Alert, Badge, Button, Group, Skeleton, Stack, Table, Text, TextInput, Title } from '@mantine/core';
+import { ActionIcon, Alert, Badge, Button, Group, Paper, Skeleton, Stack, Table, Text, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { IconSearch } from '@tabler/icons-react';
+import { IconAlertTriangle, IconArrowRight, IconHistory, IconSearch, IconX } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
+import { EmptyState, FilterChip, formatDateTime, IdText, PageHeader, PaginationControls, StatusBadge } from '../components/ui';
 import { fetchSessions } from '../services/api';
 import type { SessionSummary } from '../types/trace';
 
@@ -13,11 +14,7 @@ interface SessionsPageProps {
   onSelectSession: (sessionId: string) => void;
 }
 
-export function SessionsPage({
-  projectFilter,
-  onClearProjectFilter,
-  onSelectSession,
-}: SessionsPageProps) {
+export function SessionsPage({ projectFilter, onClearProjectFilter, onSelectSession }: SessionsPageProps) {
   const [search, setSearch] = useState('');
   const [debouncedSearch] = useDebouncedValue(search, 250);
   const [page, setPage] = useState(0);
@@ -25,130 +22,66 @@ export function SessionsPage({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setPage(0);
-  }, [debouncedSearch, projectFilter]);
-
+  useEffect(() => { setPage(0); }, [debouncedSearch, projectFilter]);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    fetchSessions({
-      project_id: projectFilter ?? undefined,
-      q: debouncedSearch.trim() || undefined,
-      limit: PAGE_SIZE,
-      offset: page * PAGE_SIZE,
-    })
-      .then((rows) => {
-        if (!cancelled) setSessions(rows);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to load sessions');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+    fetchSessions({ project_id: projectFilter ?? undefined, q: debouncedSearch.trim() || undefined, limit: PAGE_SIZE, offset: page * PAGE_SIZE })
+      .then((rows) => { if (!cancelled) setSessions(rows); })
+      .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load sessions'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [projectFilter, debouncedSearch, page]);
 
   return (
-    <Stack gap="md">
-      <Group justify="space-between" wrap="wrap">
-        <Group gap="xs">
-          <Title order={3}>Sessions Explorer</Title>
-          {projectFilter && (
-            <Badge
-              variant="light"
-              rightSection={
-                <Button size="compact-xs" variant="transparent" onClick={onClearProjectFilter}>
-                  ×
-                </Button>
-              }
-            >
-              project: {projectFilter}
-            </Badge>
-          )}
+    <Stack gap='lg'>
+      <PageHeader eyebrow='Observe' title='Sessions' description='Coding-agent sessions captured locally, newest first. Open a session to inspect its traces.' />
+      <Paper withBorder p='sm' className='toolbar-card'>
+        <Group justify='space-between' wrap='wrap'>
+          <Group gap='xs' wrap='wrap' flex={1}>
+            <TextInput
+              aria-label='Search sessions'
+              placeholder='Search session or project…'
+              leftSection={<IconSearch size={15} />}
+              rightSection={search ? <ActionIcon variant='subtle' color='gray' aria-label='Clear search' onClick={() => setSearch('')}><IconX size={14} /></ActionIcon> : undefined}
+              value={search}
+              onChange={(event) => setSearch(event.currentTarget.value)}
+              flex={1}
+              maw={460}
+              miw={240}
+            />
+            {projectFilter && <FilterChip label='Project' value={projectFilter} onClear={onClearProjectFilter} />}
+          </Group>
+          <Text size='xs' c='dimmed'>{sessions.length} shown · server-side search</Text>
         </Group>
-        <TextInput
-          placeholder="Search session or project (server)..."
-          leftSection={<IconSearch size={14} />}
-          value={search}
-          onChange={(e) => setSearch(e.currentTarget.value)}
-          w={280}
-        />
-      </Group>
-
-      {error && (
-        <Alert color="red" title="Failed to load sessions">
-          {error}
-        </Alert>
-      )}
-
+      </Paper>
+      {error && <Alert color='red' icon={<IconAlertTriangle size={18} />} title='Failed to load sessions'>{error}</Alert>}
       {loading ? (
-        <Stack gap="xs">
-          <Skeleton height={36} />
-          <Skeleton height={36} />
-          <Skeleton height={36} />
-        </Stack>
+        <Paper withBorder p='lg' className='surface-card'><Stack gap='sm'><Skeleton height={42} /><Skeleton height={42} /><Skeleton height={42} /></Stack></Paper>
       ) : sessions.length === 0 ? (
-        <Text c="dimmed" size="sm">
-          No sessions found. Import a JSONL session via CLI or POST /v1/events/jsonl.
-        </Text>
+        <EmptyState icon={<IconHistory size={22} />} title='No sessions found' description='Import a JSONL session through the CLI or POST /v1/events/jsonl, or adjust the current search and filters.' />
       ) : (
-        <Table striped highlightOnHover withTableBorder>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Session ID</Table.Th>
-              <Table.Th>Project</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th>Started At (UTC)</Table.Th>
-              <Table.Th />
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {sessions.map((s) => (
-              <Table.Tr key={s.id}>
-                <Table.Td ff="monospace">{s.id}</Table.Td>
-                <Table.Td>{s.project_id}</Table.Td>
-                <Table.Td>
-                  <Badge color={s.status === 'completed' ? 'teal' : 'blue'} variant="light">
-                    {s.status}
-                  </Badge>
-                </Table.Td>
-                <Table.Td ff="monospace">{s.started_at}</Table.Td>
-                <Table.Td>
-                  <Button size="xs" variant="subtle" onClick={() => onSelectSession(s.id)}>
-                    View Traces
-                  </Button>
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
+        <Paper withBorder p={0} className='surface-card' style={{ overflow: 'hidden' }}>
+          <Table.ScrollContainer minWidth={900}>
+            <Table className='data-table' highlightOnHover verticalSpacing='sm' horizontalSpacing='lg'>
+              <Table.Thead><Table.Tr><Table.Th>Session ID</Table.Th><Table.Th>Project</Table.Th><Table.Th>Status</Table.Th><Table.Th>Started</Table.Th><Table.Th ta='right'>Action</Table.Th></Table.Tr></Table.Thead>
+              <Table.Tbody>
+                {sessions.map((session) => (
+                  <Table.Tr key={session.id}>
+                    <Table.Td><IdText value={session.id} maxWidth={390} /></Table.Td>
+                    <Table.Td><Badge variant='light' color='gray'>{session.project_id}</Badge></Table.Td>
+                    <Table.Td><StatusBadge status={session.status} /></Table.Td>
+                    <Table.Td><Text size='sm' title={session.started_at}>{formatDateTime(session.started_at)}</Text></Table.Td>
+                    <Table.Td ta='right'><Button size='xs' variant='light' rightSection={<IconArrowRight size={14} />} onClick={() => onSelectSession(session.id)}>View traces</Button></Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+        </Paper>
       )}
-
-      <Group justify="space-between">
-        <Text size="xs" c="dimmed">
-          Page {page + 1} · Showing {sessions.length} items
-        </Text>
-        <Group gap="xs">
-          <Button size="xs" variant="default" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-            Previous
-          </Button>
-          <Button
-            size="xs"
-            variant="default"
-            disabled={sessions.length < PAGE_SIZE}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Next
-          </Button>
-        </Group>
-      </Group>
+      <PaginationControls page={page} count={sessions.length} pageSize={PAGE_SIZE} label='sessions' onPageChange={setPage} />
     </Stack>
   );
 }
