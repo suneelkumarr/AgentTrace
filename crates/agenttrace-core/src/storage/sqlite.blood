@@ -74,6 +74,16 @@ pub fn ensure_migrations(mut db: bsqlite.Database) -> () needs { std.sys.Fs } fa
             ()
         }?
     }
+    let rows_v3 = db.query("SELECT version FROM schema_migrations WHERE version = 3")?
+    if rows_v3.len() == 0 {
+        db.transaction { tx =>
+            tx.exec("ALTER TABLE sessions ADD COLUMN ended_at TEXT")?
+            tx.exec("ALTER TABLE traces ADD COLUMN ended_at TEXT")?
+            tx.exec("ALTER TABLE spans ADD COLUMN ended_at TEXT")?
+            tx.exec("INSERT INTO schema_migrations (version, applied_at) VALUES (3, '2026-12-28T00:00:00Z')")?
+            ()
+        }?
+    }
 }
 
 pub fn init_database(db_path: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -81,6 +91,20 @@ pub fn init_database(db_path: str) -> () needs { std.sys.Fs } fails { bsqlite.Er
     errdefer { bsqlite.Database.close(move db) }
     ensure_migrations(mut db)?
     bsqlite.Database.close(move db)
+}
+
+fn span_status_for_event(event_type: str) -> str {
+    match event_type {
+        "tool.failed" => "error"
+        "span.failed" => "error"
+        "exception.raised" => "error"
+        "session.started" => "running"
+        "agent.started" => "running"
+        "llm.request" => "running"
+        "tool.started" => "running"
+        "span.started" => "running"
+        _ => "ok"
+    }
 }
 
 pub fn persist_events(db_path: str, events: Vec<agenttrace_core.parser.AgentEvent>) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -97,14 +121,31 @@ pub fn persist_events(db_path: str, events: Vec<agenttrace_core.parser.AgentEven
                 [bsqlite.OwnedVal.text(ev.project_id.clone()), bsqlite.OwnedVal.text(ev.project_id.clone())],
             )?
 
-            let initial_session_status = if ev.event_type == "session.completed" { "completed" } else { "active" }
+            let initial_session_status = if ev.event_type == "session.completed" {
+                "completed"
+            } else if ev.event_type == "session.interrupted" {
+                "interrupted"
+            } else {
+                "active"
+            }
             tx.exec_params(
-                "INSERT OR IGNORE INTO sessions (id, project_id, started_at, status) VALUES (?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO sessions (id, project_id, started_at, ended_at, status) VALUES (?, ?, ?, ?, ?)",
                 [
                     bsqlite.OwnedVal.text(ev.session_id.clone()),
                     bsqlite.OwnedVal.text(ev.project_id.clone()),
                     bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
                     bsqlite.OwnedVal.text(initial_session_status),
+                ],
+            )?
+            tx.exec_params(
+                "UPDATE sessions SET started_at = CASE WHEN ? < started_at THEN ? ELSE started_at END, ended_at = CASE WHEN ended_at IS NULL OR ? > ended_at THEN ? ELSE ended_at END WHERE id = ?",
+                [
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.session_id.clone()),
                 ],
             )?
             if ev.event_type == "session.completed" {
@@ -112,17 +153,33 @@ pub fn persist_events(db_path: str, events: Vec<agenttrace_core.parser.AgentEven
                     "UPDATE sessions SET status = 'completed' WHERE id = ?",
                     [bsqlite.OwnedVal.text(ev.session_id.clone())],
                 )?
+            } else if ev.event_type == "session.interrupted" {
+                tx.exec_params(
+                    "UPDATE sessions SET status = 'interrupted' WHERE id = ? AND status != 'completed'",
+                    [bsqlite.OwnedVal.text(ev.session_id.clone())],
+                )?
             }
 
             let is_error = ev.event_type == "tool.failed" || ev.event_type == "span.failed" || ev.event_type == "exception.raised"
             let trace_status = if is_error { "error" } else { "ok" }
             tx.exec_params(
-                "INSERT OR IGNORE INTO traces (id, session_id, status, started_at) VALUES (?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO traces (id, session_id, status, started_at, ended_at) VALUES (?, ?, ?, ?, ?)",
                 [
                     bsqlite.OwnedVal.text(ev.trace_id.clone()),
                     bsqlite.OwnedVal.text(ev.session_id.clone()),
                     bsqlite.OwnedVal.text(trace_status),
                     bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                ],
+            )?
+            tx.exec_params(
+                "UPDATE traces SET started_at = CASE WHEN ? < started_at THEN ? ELSE started_at END, ended_at = CASE WHEN ended_at IS NULL OR ? > ended_at THEN ? ELSE ended_at END WHERE id = ?",
+                [
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.trace_id.clone()),
                 ],
             )?
             if is_error {
@@ -137,20 +194,37 @@ pub fn persist_events(db_path: str, events: Vec<agenttrace_core.parser.AgentEven
             } else {
                 bsqlite.OwnedVal.Null
             }
+            let sp_status = span_status_for_event(ev.event_type)
             tx.exec_params(
-                "INSERT OR IGNORE INTO spans (id, trace_id, parent_id, name, status, started_at) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO spans (id, trace_id, parent_id, name, status, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [
                     bsqlite.OwnedVal.text(ev.span_id.clone()),
                     bsqlite.OwnedVal.text(ev.trace_id.clone()),
                     move span_parent,
                     bsqlite.OwnedVal.text(ev.event_type.clone()),
-                    bsqlite.OwnedVal.text(trace_status),
+                    bsqlite.OwnedVal.text(sp_status),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
                     bsqlite.OwnedVal.text(ev.timestamp.clone()),
                 ],
             )?
-            if is_error {
+            tx.exec_params(
+                "UPDATE spans SET started_at = CASE WHEN ? < started_at THEN ? ELSE started_at END, ended_at = CASE WHEN ended_at IS NULL OR ? > ended_at THEN ? ELSE ended_at END WHERE id = ?",
+                [
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.timestamp.clone()),
+                    bsqlite.OwnedVal.text(ev.span_id.clone()),
+                ],
+            )?
+            if sp_status == "error" {
                 tx.exec_params(
                     "UPDATE spans SET status = 'error' WHERE id = ?",
+                    [bsqlite.OwnedVal.text(ev.span_id.clone())],
+                )?
+            } else if sp_status == "ok" {
+                tx.exec_params(
+                    "UPDATE spans SET status = 'ok' WHERE id = ? AND status != 'error'",
                     [bsqlite.OwnedVal.text(ev.span_id.clone())],
                 )?
             }

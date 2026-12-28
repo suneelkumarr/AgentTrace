@@ -1,0 +1,150 @@
+namespace agenttrace_core
+
+test "scoped_provider_ids_prevent_collisions" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p2_scope")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "scope.db")
+
+        let cc = agenttrace_core.ingestion.claude_code.import_jsonl("""
+            {"sessionId":"s1","uuid":"u1","parentUuid":null,"type":"system","timestamp":"2026-12-27T10:00:00Z"}
+            """, 10)?
+        let cx = agenttrace_core.ingestion.codex.import_jsonl("""
+            {"id":"u1","session_id":"s1","parent_id":null,"type":"session.start","timestamp":"2026-12-27T10:00:00Z"}
+            """, 10)?
+        let oc = agenttrace_core.ingestion.opencode.import_jsonl("""
+            {"part_id":"u1","session_id":"s1","parent_id":null,"kind":"session_start","created_at":"2026-12-27T10:00:00Z"}
+            """, 10)?
+
+        assert agenttrace_core.storage.persist_events(db_path, cc)? == 1
+        assert agenttrace_core.storage.persist_events(db_path, cx)? == 1
+        assert agenttrace_core.storage.persist_events(db_path, oc)? == 1
+
+        let sessions = agenttrace_core.query.list_sessions(db_path, .None, .None, 10, 0)?
+        assert sessions.len() == 3
+        let metrics = agenttrace_core.analytics.get_overview_metrics(db_path)?
+        assert metrics.total_events == 3
+    }
+}
+
+test "out_of_order_timestamps_derive_min_start_and_max_end" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p2_ts")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "ts.db")
+
+        let later = agenttrace_core.parser.parse_event("""
+            {"event_id":"e_late","project_id":"p1","session_id":"s_ts","trace_id":"t_ts","span_id":"sp1","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:05:00Z"}
+            """)?
+        let earlier = agenttrace_core.parser.parse_event("""
+            {"event_id":"e_early","project_id":"p1","session_id":"s_ts","trace_id":"t_ts","span_id":"sp1","parent_span_id":null,"event_type":"span.started","timestamp":"2026-12-27T10:00:00Z"}
+            """)?
+
+        let _ = agenttrace_core.storage.persist_events(db_path, [move later, move earlier])?
+
+        let db = bsqlite.Database.open(db_path)?
+        errdefer { bsqlite.Database.close(move db) }
+        let s_rows = db.query("SELECT started_at, ended_at FROM sessions WHERE id = 's_ts'")?
+        assert s_rows.len() == 1
+        if s_rows.cell(0, 0) is .Some(v0) {
+            assert v0.as_str() == .Some("2026-12-27T10:00:00Z")
+        } else {
+            assert false
+        }
+        if s_rows.cell(0, 1) is .Some(v1) {
+            assert v1.as_str() == .Some("2026-12-27T10:05:00Z")
+        } else {
+            assert false
+        }
+        bsqlite.Database.close(move db)
+    }
+}
+
+test "lifecycle_transitions_for_session_trace_and_span" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p2_life")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "life.db")
+
+        let e_start = agenttrace_core.parser.parse_event("""
+            {"event_id":"l1","project_id":"p1","session_id":"s_life","trace_id":"t_life","span_id":"sp1","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-27T10:00:00Z"}
+            """)?
+        let _ = agenttrace_core.storage.persist_events(db_path, [move e_start])?
+        assert agenttrace_core.query.list_sessions(db_path, .None, .None, 10, 0)?[0].status == "active"
+
+        let e_int = agenttrace_core.parser.parse_event("""
+            {"event_id":"l2","project_id":"p1","session_id":"s_life","trace_id":"t_life","span_id":"sp1","parent_span_id":null,"event_type":"session.interrupted","timestamp":"2026-12-27T10:01:00Z"}
+            """)?
+        let _ = agenttrace_core.storage.persist_events(db_path, [move e_int])?
+        assert agenttrace_core.query.list_sessions(db_path, .None, .None, 10, 0)?[0].status == "interrupted"
+
+        let e_done = agenttrace_core.parser.parse_event("""
+            {"event_id":"l3","project_id":"p1","session_id":"s_life","trace_id":"t_life","span_id":"sp1","parent_span_id":null,"event_type":"session.completed","timestamp":"2026-12-27T10:02:00Z"}
+            """)?
+        let _ = agenttrace_core.storage.persist_events(db_path, [move e_done])?
+        assert agenttrace_core.query.list_sessions(db_path, .None, .None, 10, 0)?[0].status == "completed"
+
+        let e_late_int = agenttrace_core.parser.parse_event("""
+            {"event_id":"l4","project_id":"p1","session_id":"s_life","trace_id":"t_life","span_id":"sp1","parent_span_id":null,"event_type":"session.interrupted","timestamp":"2026-12-27T10:00:30Z"}
+            """)?
+        let _ = agenttrace_core.storage.persist_events(db_path, [move e_late_int])?
+        assert agenttrace_core.query.list_sessions(db_path, .None, .None, 10, 0)?[0].status == "completed"
+    }
+}
+
+test "expanded_redaction_for_commands_headers_prompts_and_nested_payloads" {
+    let ev = agenttrace_core.parser.parse_event("""
+        {"event_id":"red_1","project_id":"p1","session_id":"s1","trace_id":"t1","span_id":"sp1","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-27T10:00:00Z","attributes":{"command":"curl -H \\\"Authorization: Bearer tok123\\\" https://api.local","prompt":"use sk-secret-key","tool_payload":"{\\\"token\\\":\\\"nested_tok\\\"}","safe_cmd":"blood test"}}
+        """)?
+    let norm = agenttrace_core.normalization.normalize_and_redact(ev)?
+    if norm.attributes is .Some(attrs) {
+        assert attrs.get_cloned("command") == .Some("[REDACTED]")
+        assert attrs.get_cloned("prompt") == .Some("[REDACTED]")
+        assert attrs.get_cloned("tool_payload") == .Some("[REDACTED]")
+        assert attrs.get_cloned("safe_cmd") == .Some("blood test")
+    } else {
+        assert false
+    }
+}
+
+test "v1_to_v3_migration_upgrade_and_backup_restore" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p2_mig")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "legacy_v1.db")
+        let backup_path = std.path.join(tmp.path(), "backup.db")
+
+        {
+            let legacy = bsqlite.Database.open_rw(db_path)?
+            errdefer { bsqlite.Database.close(move legacy) }
+            legacy.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")?
+            legacy.exec("CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL)")?
+            legacy.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, started_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active')")?
+            legacy.exec("CREATE TABLE traces (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ok', started_at TEXT NOT NULL)")?
+            legacy.exec("CREATE TABLE spans (id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, parent_id TEXT, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ok', started_at TEXT NOT NULL)")?
+            legacy.exec("CREATE TABLE events (id TEXT PRIMARY KEY, schema_version TEXT NOT NULL DEFAULT '1.0', project_id TEXT NOT NULL, session_id TEXT NOT NULL, trace_id TEXT NOT NULL, span_id TEXT NOT NULL, parent_span_id TEXT, event_type TEXT NOT NULL, timestamp TEXT NOT NULL, attributes_json TEXT NOT NULL DEFAULT '{}')")?
+            legacy.exec("INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-12-27T00:00:00Z')")?
+            legacy.exec("INSERT INTO projects (id, name) VALUES ('p_v1', 'p_v1')")?
+            legacy.exec("INSERT INTO sessions (id, project_id, started_at, status) VALUES ('s_v1', 'p_v1', '2026-12-27T09:00:00Z', 'active')")?
+            legacy.exec("INSERT INTO traces (id, session_id, status, started_at) VALUES ('t_v1', 's_v1', 'ok', '2026-12-27T09:00:00Z')")?
+            legacy.exec("INSERT INTO spans (id, trace_id, parent_id, name, status, started_at) VALUES ('sp_v1', 't_v1', NULL, 'session.started', 'ok', '2026-12-27T09:00:00Z')")?
+            legacy.exec("INSERT INTO events (id, schema_version, project_id, session_id, trace_id, span_id, parent_span_id, event_type, timestamp, attributes_json) VALUES ('ev_v1', '1.0', 'p_v1', 's_v1', 't_v1', 'sp_v1', NULL, 'session.started', '2026-12-27T09:00:00Z', '{}')")?
+            bsqlite.Database.close(move legacy)
+        }
+
+        agenttrace_core.storage.init_database(db_path)?
+        let detail = agenttrace_core.query.get_trace_detail(db_path, "t_v1")?
+        assert detail is .Some(_)
+
+        let raw_db_bytes = std.sys.Fs.read(db_path)?
+        std.sys.Fs.write(backup_path, raw_db_bytes)?
+
+        let deleted = agenttrace_core.storage.delete_session(db_path, "s_v1")?
+        assert deleted == 1
+        assert agenttrace_core.query.get_trace_detail(db_path, "t_v1")? is .None
+
+        let restored_bytes = std.sys.Fs.read(backup_path)?
+        std.sys.Fs.write(db_path, restored_bytes)?
+        assert agenttrace_core.query.get_trace_detail(db_path, "t_v1")? is .Some(_)
+    }
+}

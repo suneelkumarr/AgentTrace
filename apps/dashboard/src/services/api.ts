@@ -46,11 +46,13 @@ export function fetchOverview(): Promise<OverviewMetrics> {
 
 export async function fetchSessions(params?: {
   project_id?: string;
+  q?: string;
   limit?: number;
   offset?: number;
 }): Promise<SessionSummary[]> {
   const query = new URLSearchParams();
   if (params?.project_id) query.set('project_id', params.project_id);
+  if (params?.q) query.set('q', params.q);
   if (params?.limit !== undefined) query.set('limit', String(params.limit));
   if (params?.offset !== undefined) query.set('offset', String(params.offset));
   const suffix = query.toString() ? `?${query.toString()}` : '';
@@ -61,12 +63,14 @@ export async function fetchSessions(params?: {
 export async function fetchTraces(params?: {
   session_id?: string;
   status?: string;
+  q?: string;
   limit?: number;
   offset?: number;
 }): Promise<TraceSummary[]> {
   const query = new URLSearchParams();
   if (params?.session_id) query.set('session_id', params.session_id);
   if (params?.status) query.set('status', params.status);
+  if (params?.q) query.set('q', params.q);
   if (params?.limit !== undefined) query.set('limit', String(params.limit));
   if (params?.offset !== undefined) query.set('offset', String(params.offset));
   const suffix = query.toString() ? `?${query.toString()}` : '';

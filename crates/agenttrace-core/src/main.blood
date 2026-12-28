@@ -217,7 +217,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
                 return 1
             }
         }
-        let sessions = agenttrace_core.query.list_sessions(db_path, .None, limit, 0) catch {
+        let sessions = agenttrace_core.query.list_sessions(db_path, .None, .None, limit, 0) catch {
             err => {
                 write_line("error: query failed: ${bsqlite.error_text(err)}")
                 return 1

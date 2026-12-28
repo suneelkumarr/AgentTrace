@@ -1,16 +1,24 @@
 # REST API (`v1`)
 
-The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service. Business logic, correlation, validation, and aggregation stay in the Blood core engine rather than in the API layer.
+The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bound to `127.0.0.1` by default. Business logic, correlation, validation, redaction, and aggregation stay in the Blood core engine.
 
-## Endpoints
+## Endpoints (All 16 `v1` Routes)
 
-| Endpoint | Purpose |
-|---|---|
-| `POST /v1/events` | Receive single normalized event (validates & redacts before persistence) |
-| `POST /v1/events/jsonl` | Ingest multi-line JSONL events (validates, redacts, deduplicates, correlates) |
-| `POST /v1/traces` | Import trace batch |
-| `GET /v1/traces` | List traces |
-| `GET /v1/traces/:id` | Get trace details |
-| `GET /v1/sessions` | List sessions |
-| `GET /v1/metrics/overview` | Aggregate metrics |
-| `GET /v1/health` | Health check |
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/v1/health` | Health and version check |
+| `POST` | `/v1/events` | Ingest single normalized event (validates & redacts before persistence) |
+| `POST` | `/v1/events/jsonl` | Ingest multi-line canonical JSONL events |
+| `POST` | `/v1/traces` | Ingest batch JSON trace lines (`BatchTracesRequest`) |
+| `POST` | `/v1/import/{provider}` | Import provider JSONL (`claude-code`, `codex`, `opencode`, `canonical`) |
+| `GET` | `/v1/projects` | List projects (`limit`, `offset`) |
+| `GET` | `/v1/sessions` | List sessions (`project_id`, `q`, `limit`, `offset`) |
+| `GET` | `/v1/sessions/{id}` | Get session metadata and its traces |
+| `DELETE` | `/v1/sessions/{id}` | Delete session and its traces, spans, and events |
+| `GET` | `/v1/sessions/{id}/intelligence` | Get repeated commands, failure categories, and latency summary |
+| `GET` | `/v1/sessions/compare` | Compare two sessions (`left`, `right`) |
+| `GET` | `/v1/traces` | List traces (`session_id`, `status`, `q`, `limit`, `offset`) |
+| `GET` | `/v1/traces/{id}` | Get full trace details (`trace`, `spans`, `events`) |
+| `GET` | `/v1/export/{id}` | Export trace as downloadable JSON attachment |
+| `GET` | `/v1/metrics/overview` | Aggregate overview counts |
+| `POST` | `/v1/cost/estimate` | Estimate token cost using configurable dated `ModelPrice` table |

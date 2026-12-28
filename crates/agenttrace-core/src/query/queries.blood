@@ -90,19 +90,46 @@ fn cell_opt_str(rows: bsqlite.RowSet, row: u64, col: u64) -> Option<str> {
     }
 }
 
-pub fn list_sessions(db_path: str, project_id: Option<str>, limit: u64, offset: u64) -> Vec<SessionSummary> needs { std.sys.Fs } fails { bsqlite.Error } {
+pub fn list_sessions(
+    db_path: str,
+    project_id: Option<str>,
+    query_text: Option<str>,
+    limit: u64,
+    offset: u64,
+) -> Vec<SessionSummary> needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open(db_path)?
     errdefer { bsqlite.Database.close(move db) }
 
     let lim = clamp_limit(limit)
     let off = offset.to_i64()
-    let rows = if project_id is .Some(pid) {
-        db.query_params(
+    let has_q = if query_text is .Some(q) { !q.trim().is_empty() } else { false }
+    let pattern = if query_text is .Some(q) { "%${q.trim()}%" } else { "" }
+
+    let rows = match (project_id, has_q) {
+        (.Some(pid), true) => db.query_params(
+            "SELECT id, project_id, started_at, status FROM sessions WHERE project_id = ? AND (id LIKE ? OR project_id LIKE ?) ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [
+                bsqlite.OwnedVal.text(pid),
+                bsqlite.OwnedVal.text(pattern),
+                bsqlite.OwnedVal.text(pattern),
+                bsqlite.OwnedVal.Int(lim),
+                bsqlite.OwnedVal.Int(off),
+            ],
+        )?
+        (.Some(pid), false) => db.query_params(
             "SELECT id, project_id, started_at, status FROM sessions WHERE project_id = ? ORDER BY started_at DESC LIMIT ? OFFSET ?",
             [bsqlite.OwnedVal.text(pid), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
         )?
-    } else {
-        db.query_params(
+        (.None, true) => db.query_params(
+            "SELECT id, project_id, started_at, status FROM sessions WHERE (id LIKE ? OR project_id LIKE ?) ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [
+                bsqlite.OwnedVal.text(pattern),
+                bsqlite.OwnedVal.text(pattern),
+                bsqlite.OwnedVal.Int(lim),
+                bsqlite.OwnedVal.Int(off),
+            ],
+        )?
+        (.None, false) => db.query_params(
             "SELECT id, project_id, started_at, status FROM sessions ORDER BY started_at DESC LIMIT ? OFFSET ?",
             [bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
         )?
@@ -121,26 +148,52 @@ pub fn list_sessions(db_path: str, project_id: Option<str>, limit: u64, offset: 
     out
 }
 
-pub fn list_traces(db_path: str, session_id: Option<str>, status: Option<str>, limit: u64, offset: u64) -> Vec<TraceSummary> needs { std.sys.Fs } fails { bsqlite.Error } {
+pub fn list_traces(
+    db_path: str,
+    session_id: Option<str>,
+    status: Option<str>,
+    query_text: Option<str>,
+    limit: u64,
+    offset: u64,
+) -> Vec<TraceSummary> needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open(db_path)?
     errdefer { bsqlite.Database.close(move db) }
 
     let lim = clamp_limit(limit)
     let off = offset.to_i64()
-    let rows = match (session_id, status) {
-        (.Some(sid), .Some(st)) => db.query_params(
+    let has_q = if query_text is .Some(q) { !q.trim().is_empty() } else { false }
+    let pattern = if query_text is .Some(q) { "%${q.trim()}%" } else { "" }
+
+    let rows = match (session_id, status, has_q) {
+        (.Some(sid), .Some(st), true) => db.query_params(
+            "SELECT id, session_id, status, started_at FROM traces WHERE session_id = ? AND status = ? AND (id LIKE ? OR session_id LIKE ?) ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(st), bsqlite.OwnedVal.text(pattern), bsqlite.OwnedVal.text(pattern), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+        (.Some(sid), .Some(st), false) => db.query_params(
             "SELECT id, session_id, status, started_at FROM traces WHERE session_id = ? AND status = ? ORDER BY started_at DESC LIMIT ? OFFSET ?",
             [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(st), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
         )?
-        (.Some(sid), .None) => db.query_params(
+        (.Some(sid), .None, true) => db.query_params(
+            "SELECT id, session_id, status, started_at FROM traces WHERE session_id = ? AND (id LIKE ? OR session_id LIKE ?) ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.text(pattern), bsqlite.OwnedVal.text(pattern), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+        (.Some(sid), .None, false) => db.query_params(
             "SELECT id, session_id, status, started_at FROM traces WHERE session_id = ? ORDER BY started_at DESC LIMIT ? OFFSET ?",
             [bsqlite.OwnedVal.text(sid), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
         )?
-        (.None, .Some(st)) => db.query_params(
+        (.None, .Some(st), true) => db.query_params(
+            "SELECT id, session_id, status, started_at FROM traces WHERE status = ? AND (id LIKE ? OR session_id LIKE ?) ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.text(st), bsqlite.OwnedVal.text(pattern), bsqlite.OwnedVal.text(pattern), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+        (.None, .Some(st), false) => db.query_params(
             "SELECT id, session_id, status, started_at FROM traces WHERE status = ? ORDER BY started_at DESC LIMIT ? OFFSET ?",
             [bsqlite.OwnedVal.text(st), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
         )?
-        (.None, .None) => db.query_params(
+        (.None, .None, true) => db.query_params(
+            "SELECT id, session_id, status, started_at FROM traces WHERE (id LIKE ? OR session_id LIKE ?) ORDER BY started_at DESC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.text(pattern), bsqlite.OwnedVal.text(pattern), bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+        (.None, .None, false) => db.query_params(
             "SELECT id, session_id, status, started_at FROM traces ORDER BY started_at DESC LIMIT ? OFFSET ?",
             [bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
         )?

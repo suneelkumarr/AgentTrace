@@ -1,13 +1,20 @@
 FROM ubuntu:24.04
 
+ARG BLOOD_VERSION=0.0.25
+ARG BLOOD_SHA256=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     clang lld curl ca-certificates libsqlite3-dev \
     && rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh \
-    && sh install.sh \
-    && rm -f install.sh \
-    && ln -sf /root/.blood/bin/blood /usr/local/bin/blood
+RUN set -eu; \
+    archive="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"; \
+    curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${archive}" -o "/tmp/${archive}"; \
+    echo "${BLOOD_SHA256}  /tmp/${archive}" | sha256sum -c -; \
+    mkdir -p /opt/blood; \
+    tar -xzf "/tmp/${archive}" -C /opt/blood; \
+    ln -sf /opt/blood/blood /usr/local/bin/blood; \
+    rm -f "/tmp/${archive}"
 
 WORKDIR /app
 COPY crates/agenttrace-core ./crates/agenttrace-core

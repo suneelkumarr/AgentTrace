@@ -9,7 +9,7 @@ test "migrations_are_idempotent" {
         agenttrace_core.storage.init_database(db_path)?
         agenttrace_core.storage.init_database(db_path)?
 
-        let sessions = agenttrace_core.query.list_sessions(db_path, .None, 10, 0)?
+        let sessions = agenttrace_core.query.list_sessions(db_path, .None, .None, 10, 0)?
         assert sessions.len() == 0
     }
 }
@@ -30,7 +30,7 @@ test "completed_session_never_reverts_to_active" {
         let _ = agenttrace_core.storage.persist_events(db_path, [move completed_ev])?
         let _ = agenttrace_core.storage.persist_events(db_path, [move late_start_ev])?
 
-        let sessions = agenttrace_core.query.list_sessions(db_path, .Some("p1"), 10, 0)?
+        let sessions = agenttrace_core.query.list_sessions(db_path, .Some("p1"), .None, 10, 0)?
         assert sessions.len() == 1
         assert sessions[0].id == "s_mono"
         assert sessions[0].status == "completed"
@@ -51,15 +51,23 @@ test "list_traces_filtering_and_pagination" {
         let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
         let _ = agenttrace_core.storage.persist_events(db_path, events)?
 
-        let s1_traces = agenttrace_core.query.list_traces(db_path, .Some("s1"), .None, 10, 0)?
+        let s1_traces = agenttrace_core.query.list_traces(db_path, .Some("s1"), .None, .None, 10, 0)?
         assert s1_traces.len() == 2
 
-        let err_traces = agenttrace_core.query.list_traces(db_path, .None, .Some("error"), 10, 0)?
+        let err_traces = agenttrace_core.query.list_traces(db_path, .None, .Some("error"), .None, 10, 0)?
         assert err_traces.len() == 1
         assert err_traces[0].id == "t2"
 
-        let page1 = agenttrace_core.query.list_traces(db_path, .None, .None, 2, 0)?
-        let page2 = agenttrace_core.query.list_traces(db_path, .None, .None, 2, 2)?
+        let searched_traces = agenttrace_core.query.list_traces(db_path, .None, .None, .Some("t2"), 10, 0)?
+        assert searched_traces.len() == 1
+        assert searched_traces[0].id == "t2"
+
+        let searched_sessions = agenttrace_core.query.list_sessions(db_path, .None, .Some("s2"), 10, 0)?
+        assert searched_sessions.len() == 1
+        assert searched_sessions[0].id == "s2"
+
+        let page1 = agenttrace_core.query.list_traces(db_path, .None, .None, .None, 2, 0)?
+        let page2 = agenttrace_core.query.list_traces(db_path, .None, .None, .None, 2, 2)?
         assert page1.len() == 2
         assert page2.len() == 1
     }

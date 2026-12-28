@@ -51,6 +51,7 @@ export interface EventRecord {
   parent_span_id: string | null;
   event_type: string;
   timestamp: string;
+  ingested_at: string;
   attributes_json: string;
 }
 
@@ -88,4 +89,20 @@ export interface LatencySummary {
 export interface SessionIntelligence {
   anomalies: SessionAnomalies;
   latency: LatencySummary;
+}
+
+export interface BatchTracesResponse {
+  accepted: number;
+  trace_count: number;
+  orphan_parents: number;
+  cyclic_spans: number;
+}
+
+export interface SessionDetail {
+  session: SessionSummary;
+  traces: TraceSummary[];
+}
+
+export interface DeleteSessionResponse {
+  deleted_events: number;
 }

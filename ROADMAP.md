@@ -47,10 +47,10 @@ See [8-Week Development Roadmap](docs/development/8-week-roadmap.md) and [AGENTT
 
 ## Release 0.4 — Advanced Capabilities
 
-- OpenTelemetry ingestion
-- Python SDK & Node.js SDK
-- Multi-agent visualization
-- MCP server for querying traces
-- Exportable debugging reports
-- Plugin architecture
-- Optional remote team collaboration
+- OpenTelemetry ingestion *(starter OTLP JSON mapper in `integrations/opentelemetry/`)*
+- Python SDK & Node.js SDK *(starter zero-dep HTTP clients in `sdks/python/` & `sdks/node/`)*
+- Multi-agent visualization *(starter example in `examples/multi-agent/`)*
+- MCP server for querying traces *(planned)*
+- Exportable debugging reports *(trace JSON export implemented; markdown/HTML reports planned)*
+- Plugin architecture *(planned)*
+- Optional remote team collaboration *(planned)*

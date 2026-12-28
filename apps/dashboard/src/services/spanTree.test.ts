@@ -19,6 +19,7 @@ describe('buildSpanTreeRows', () => {
         parent_span_id: 'sp1',
         event_type: 'tool.completed',
         timestamp: '2026-12-27T10:00:01Z',
+        ingested_at: '2026-12-27T10:00:01Z',
         attributes_json: '{"command":"blood test"}',
       },
     ];

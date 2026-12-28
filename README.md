@@ -105,11 +105,11 @@ cd apps/dashboard && npm install && npm run dev
 
 ## Benchmark Results
 
-Measured on WSL2 `Linux 6.18.58.1-microsoft-standard-WSL2 x86_64` (24 vCPUs, 15 GiB RAM, `blood 0.0.25 --release`) via [`benchmarks/ingestion/run_benchmark.sh`](benchmarks/ingestion/run_benchmark.sh):
+Measured on **2026-12-28** on WSL2 `Linux 6.18.58.1-microsoft-standard-WSL2 x86_64` (24 vCPUs, 15 GiB RAM, `blood 0.0.25 --release`) via [`benchmarks/ingestion/run_benchmark.sh`](benchmarks/ingestion/run_benchmark.sh):
 
 | Workload | Result |
 |---|---|
-| 10,000 synthetic JSONL events (parse + validate + redact + SQLite transaction) | **557 ms** (**17,953 events/sec**) |
+| 10,000 synthetic JSONL events (parse + validate + redact + SQLite v2 transaction) | **1,086 ms** (**9,208 events/sec**) |
 
 ---
 
@@ -126,6 +126,6 @@ See [Integrations Guide](docs/integrations/README.md).
 
 ## Roadmap & Contributing
 
-- [Roadmap](ROADMAP.md) · [8-Week Development Roadmap](docs/development/8-week-roadmap.md) · [8-Week Implementation Plan](docs/architecture/implementation-plan.md)
+- [Roadmap](ROADMAP.md) · [8-Week Engineering & SDLC Roadmap](docs/development/AGENTTRACE_8_WEEK_ROADMAP.md) · [8-Week Implementation Plan](docs/architecture/implementation-plan.md)
 - [Contributing Guide](CONTRIBUTING.md) · [Engineering Constitution](AGENTS.md) · [Security Policy](SECURITY.md)
 - **License:** [Apache-2.0](LICENSE)

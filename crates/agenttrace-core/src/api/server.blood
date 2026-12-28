@@ -194,9 +194,10 @@ pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, st
                 let q = parse_query_params(req.query())
                 let session_id = q.get_cloned("session_id")
                 let status = q.get_cloned("status")
+                let query_text = q.get_cloned("q")
                 let limit = parse_u64_or(q, "limit", 50)
                 let offset = parse_u64_or(q, "offset", 0)
-                let traces = agenttrace_core.query.list_traces(db_path, session_id, status, limit, offset) catch {
+                let traces = agenttrace_core.query.list_traces(db_path, session_id, status, query_text, limit, offset) catch {
                     err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
                 }
                 http.Response.json(200, TracesListResponse { traces: move traces })
@@ -204,9 +205,10 @@ pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, st
             7 => {
                 let q = parse_query_params(req.query())
                 let project_id = q.get_cloned("project_id")
+                let query_text = q.get_cloned("q")
                 let limit = parse_u64_or(q, "limit", 50)
                 let offset = parse_u64_or(q, "offset", 0)
-                let sessions = agenttrace_core.query.list_sessions(db_path, project_id, limit, offset) catch {
+                let sessions = agenttrace_core.query.list_sessions(db_path, project_id, query_text, limit, offset) catch {
                     err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
                 }
                 http.Response.json(200, SessionsListResponse { sessions: move sessions })

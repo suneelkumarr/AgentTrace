@@ -104,7 +104,7 @@ test "cli_import_supports_provider_formats_and_rejects_unknown_format" {
         std.sys.write_text(cc_path, cc_raw)?
 
         assert run_cli(["import", cc_path.clone(), "--format", "claude-code", "--db", db_path.clone()]) == 0
-        assert run_cli(["inspect", "cc_cli", "--db", db_path.clone()]) == 0
+        assert run_cli(["inspect", "claude-code:cc_cli", "--db", db_path.clone()]) == 0
         assert run_cli(["import", cc_path, "--format", "unknown-agent", "--db", db_path]) == 2
     }
 }

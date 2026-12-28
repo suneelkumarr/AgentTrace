@@ -10,6 +10,12 @@ AgentTrace provides isolated, format-specific importers that normalize coding-ag
 | **Claude Code** | `claude-code` | `POST /v1/import/claude-code` | [`integrations/claude-code/sample.jsonl`](../../integrations/claude-code/sample.jsonl) |
 | **Codex** | `codex` | `POST /v1/import/codex` | [`integrations/codex/sample.jsonl`](../../integrations/codex/sample.jsonl) |
 | **OpenCode** | `opencode` | `POST /v1/import/opencode` | [`integrations/opencode/sample.jsonl`](../../integrations/opencode/sample.jsonl) |
+| **OpenTelemetry** | `canonical` (via mapper) | `POST /v1/events/jsonl` | [`integrations/opentelemetry/otlp_to_agenttrace.py`](../../integrations/opentelemetry/otlp_to_agenttrace.py) |
+
+## Format Scope & Limitations
+
+- Importers target structured session/event JSONL (`claude-code-jsonl-v1`, `codex-jsonl-v1`, `opencode-jsonl-v1`) verified against synthetic fixtures.
+- Local prompt-history files such as `~/.claude/history.jsonl` (`display`, `pastedContents`, `project`, `sessionId`, `timestamp`) and `~/.codex/history.jsonl` (`session_id`, `text`, `ts`) use a separate prompt-history schema without `uuid`/`type` span fields and are **not** supported by the v0.1.0 session importers.
 
 ## CLI Example
 

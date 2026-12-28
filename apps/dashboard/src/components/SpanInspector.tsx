@@ -60,6 +60,9 @@ export function SpanInspector({ row }: SpanInspectorProps) {
                   <Text size="xs" c="dimmed">
                     Event ID: <Code>{ev.id}</Code> · Schema v{ev.schema_version}
                   </Text>
+                  <Text size="xs" c="dimmed" ff="monospace">
+                    Ingested: {ev.ingested_at || 'unavailable'}
+                  </Text>
                   <Code block>{formatAttributesJson(ev.attributes_json)}</Code>
                 </Stack>
               </Card>

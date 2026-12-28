@@ -64,10 +64,20 @@ pub fn redact_attribute(key: str, value: str) -> str {
     {
         return "[REDACTED]"
     }
+    let v_low = ascii_lower(value)
     if value.contains("sk-")
         || value.contains("ghp_")
         || value.contains("gho_")
-        || value.contains("Bearer ")
+        || v_low.contains("bearer ")
+        || v_low.contains("authorization:")
+        || v_low.contains("api_key=")
+        || v_low.contains("api-key=")
+        || v_low.contains("password=")
+        || v_low.contains("token=")
+        || v_low.contains("\"api_key\"")
+        || v_low.contains("\"token\"")
+        || v_low.contains("\"secret\"")
+        || v_low.contains("\"authorization\"")
         || value.contains("AKIA")
         || value.contains("-----BEGIN ")
     {
