@@ -1,0 +1,52 @@
+namespace agenttrace_core
+
+test "sql_like_wildcards_escaped_literally" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p1_like")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "like.db")
+
+        let jsonl = """
+            {"event_id":"lk1","project_id":"proj_100%","session_id":"s_100%","trace_id":"t_100%","span_id":"sp1","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:00Z"}
+            {"event_id":"lk2","project_id":"proj_plain","session_id":"s_plain","trace_id":"t_plain","span_id":"sp2","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-27T10:00:01Z"}
+            """
+        let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
+        let _ = agenttrace_core.storage.persist_events(db_path, events)?
+
+        let percent_sessions = agenttrace_core.query.list_sessions(db_path, .None, .Some("%"), 10, 0)?
+        assert percent_sessions.len() == 1
+        assert percent_sessions[0].id == "s_100%"
+
+        let underscore_traces = agenttrace_core.query.list_traces(db_path, .None, .None, .Some("t_100%"), 10, 0)?
+        assert underscore_traces.len() == 1
+        assert underscore_traces[0].id == "t_100%"
+    }
+}
+
+test "sanitized_multi_turn_provider_transcripts" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p1_real")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "real.db")
+
+        let cc_transcript = """
+            {"sessionId":"real_cc_1","uuid":"m1","parentUuid":null,"type":"system","timestamp":"2026-12-27T12:00:00Z","projectId":"billing-app"}
+            {"sessionId":"real_cc_1","uuid":"m2","parentUuid":"m1","type":"user","timestamp":"2026-12-27T12:00:01Z","projectId":"billing-app"}
+            {"sessionId":"real_cc_1","uuid":"m3","parentUuid":"m2","type":"assistant","timestamp":"2026-12-27T12:00:02Z","projectId":"billing-app"}
+            {"sessionId":"real_cc_1","uuid":"m4","parentUuid":"m3","type":"tool_use","timestamp":"2026-12-27T12:00:03Z","projectId":"billing-app","toolName":"Edit","filePath":"src/invoice.ts"}
+            {"sessionId":"real_cc_1","uuid":"m5","parentUuid":"m3","type":"tool_result","timestamp":"2026-12-27T12:00:05Z","projectId":"billing-app","toolName":"Bash","command":"curl -H \\\"Authorization: Bearer red_tok\\\" http://localhost","isError":true}
+            """
+        let cc_events = agenttrace_core.ingestion.claude_code.import_jsonl(cc_transcript, 100)?
+        assert agenttrace_core.storage.persist_events(db_path, cc_events)? == 5
+
+        let detail = agenttrace_core.query.get_trace_detail(db_path, "claude-code:real_cc_1")?
+        if detail is .Some(d) {
+            assert d.trace.status == "error"
+            assert d.events.len() == 5
+            assert !d.events[4].attributes_json.contains("red_tok")
+            assert d.events[4].attributes_json.contains("[REDACTED]")
+        } else {
+            assert false
+        }
+    }
+}

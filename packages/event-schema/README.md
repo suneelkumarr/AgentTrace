@@ -5,6 +5,7 @@ Every integration and SDK must normalize telemetry into this versioned event str
 ## Design Principles
 
 - **Versioned:** Events carry a `schema_version` (currently `"1.0"`).
+- **Scoped Provider IDs:** Provider importers prefix imported `event_id`, `session_id`, `trace_id`, `span_id`, and `parent_span_id` with `<provider>:` (e.g., `claude-code:`, `codex:`, `opencode:`) to prevent cross-provider ID collisions.
 - **Standards-Aligned:** Adopts **OpenTelemetry** trace concepts (`trace_id`, `span_id`, `parent_span_id`, UTC timestamps, structured attributes) and **OpenInference** semantic conventions where applicable rather than inventing a competing tracing standard.
 - **Redaction Before Persistence:** Never store API keys, environment variables, authentication tokens, or complete source files by default. Redaction must run before persistence, with configurable capture policies.
 

@@ -54,6 +54,40 @@ pub struct CostEstimateRequest {
     pub pricing_table: Vec<agenttrace_core.analytics.ModelPrice>
 }
 
+fn hex_val(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { return .Some(b - 48) }
+    if b >= 65 && b <= 70 { return .Some(b - 55) }
+    if b >= 97 && b <= 102 { return .Some(b - 87) }
+    .None
+}
+
+fn url_decode(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == 43 {
+            out.push_byte(32)
+            i += 1
+        } else if b == 37 && i + 2 < raw.len() {
+            match (hex_val(raw.byte(i + 1)), hex_val(raw.byte(i + 2))) {
+                (.Some(hi), .Some(lo)) => {
+                    out.push_byte((hi * 16) + lo)
+                    i += 3
+                }
+                _ => {
+                    out.push_byte(b)
+                    i += 1
+                }
+            }
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out.to_str() ?? raw.clone()
+}
+
 fn parse_query_params(raw_query: [u8]) -> Map<str, str> {
     let out: Map<str, str> = Map.new()
     let q = std.text.from_utf8_slice(raw_query) catch { std.Malformed { .. } => return out }
@@ -63,7 +97,7 @@ fn parse_query_params(raw_query: [u8]) -> Map<str, str> {
     for pair in q.split("&") {
         let parts = pair.split("=")
         if parts.len() >= 2 {
-            out.insert(parts[0].clone(), parts[1].clone())
+            out.insert(url_decode(parts[0]), url_decode(parts[1]))
         }
     }
     out

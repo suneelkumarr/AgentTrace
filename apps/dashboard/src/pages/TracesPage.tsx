@@ -11,42 +11,71 @@ import {
   TextInput,
   Title,
 } from '@mantine/core';
+import { useDebouncedValue } from '@mantine/hooks';
 import { IconSearch } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { fetchTraces } from '../services/api';
 import type { TraceSummary } from '../types/trace';
+
+const PAGE_SIZE = 20;
 
 interface TracesPageProps {
   title: string;
-  traces: TraceSummary[];
-  loading: boolean;
-  error: string | null;
+  initialTraces: TraceSummary[];
   sessionFilter: string | null;
+  forcedStatus?: string;
   onClearSessionFilter: () => void;
   onSelectTrace: (traceId: string) => void;
 }
 
 export function TracesPage({
   title,
-  traces,
-  loading,
-  error,
+  initialTraces,
   sessionFilter,
+  forcedStatus,
   onClearSessionFilter,
   onSelectTrace,
 }: TracesPageProps) {
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [debouncedSearch] = useDebouncedValue(search, 250);
+  const [statusFilter, setStatusFilter] = useState(forcedStatus ?? 'all');
+  const [page, setPage] = useState(0);
+  const [traces, setTraces] = useState<TraceSummary[]>(initialTraces);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const filtered = traces.filter((t) => {
-    if (sessionFilter && t.session_id !== sessionFilter) return false;
-    if (statusFilter !== 'all' && t.status !== statusFilter) return false;
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      t.id.toLowerCase().includes(q) ||
-      t.session_id.toLowerCase().includes(q)
-    );
-  });
+  const effectiveStatus = forcedStatus ?? (statusFilter === 'all' ? undefined : statusFilter);
+
+  useEffect(() => {
+    setPage(0);
+  }, [debouncedSearch, sessionFilter, effectiveStatus]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    fetchTraces({
+      session_id: sessionFilter ?? undefined,
+      status: effectiveStatus,
+      q: debouncedSearch.trim() || undefined,
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    })
+      .then((rows) => {
+        if (!cancelled) setTraces(rows);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load traces');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionFilter, effectiveStatus, debouncedSearch, page]);
 
   return (
     <Stack gap="md">
@@ -68,22 +97,24 @@ export function TracesPage({
         </Group>
 
         <Group gap="xs">
-          <SegmentedControl
-            size="xs"
-            value={statusFilter}
-            onChange={setStatusFilter}
-            data={[
-              { label: 'All', value: 'all' },
-              { label: 'OK', value: 'ok' },
-              { label: 'Error', value: 'error' },
-            ]}
-          />
+          {!forcedStatus && (
+            <SegmentedControl
+              size="xs"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              data={[
+                { label: 'All', value: 'all' },
+                { label: 'OK', value: 'ok' },
+                { label: 'Error', value: 'error' },
+              ]}
+            />
+          )}
           <TextInput
-            placeholder="Search trace or session ID..."
+            placeholder="Search trace or session (server)..."
             leftSection={<IconSearch size={14} />}
             value={search}
             onChange={(e) => setSearch(e.currentTarget.value)}
-            w={240}
+            w={260}
           />
         </Group>
       </Group>
@@ -100,7 +131,7 @@ export function TracesPage({
           <Skeleton height={36} />
           <Skeleton height={36} />
         </Stack>
-      ) : filtered.length === 0 ? (
+      ) : traces.length === 0 ? (
         <Text c="dimmed" size="sm">
           No matching traces found.
         </Text>
@@ -116,7 +147,7 @@ export function TracesPage({
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {filtered.map((t) => (
+            {traces.map((t) => (
               <Table.Tr key={t.id}>
                 <Table.Td ff="monospace">{t.id}</Table.Td>
                 <Table.Td ff="monospace">{t.session_id}</Table.Td>
@@ -136,6 +167,25 @@ export function TracesPage({
           </Table.Tbody>
         </Table>
       )}
+
+      <Group justify="space-between">
+        <Text size="xs" c="dimmed">
+          Page {page + 1} · Showing {traces.length} items
+        </Text>
+        <Group gap="xs">
+          <Button size="xs" variant="default" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+            Previous
+          </Button>
+          <Button
+            size="xs"
+            variant="default"
+            disabled={traces.length < PAGE_SIZE}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            Next
+          </Button>
+        </Group>
+      </Group>
     </Stack>
   );
 }

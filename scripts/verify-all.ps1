@@ -29,4 +29,8 @@ npm test
 if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
 Pop-Location
 
+Write-Host "=== 5. API Contract Check ==="
+node "d:\AgentTrace\scripts\check-api-contract.mjs"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Write-Host "ALL VERIFICATION SUITES PASSED."

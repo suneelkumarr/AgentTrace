@@ -1,39 +1,82 @@
 import { Alert, Badge, Button, Group, Skeleton, Stack, Table, Text, TextInput, Title } from '@mantine/core';
+import { useDebouncedValue } from '@mantine/hooks';
 import { IconSearch } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { fetchSessions } from '../services/api';
 import type { SessionSummary } from '../types/trace';
 
+const PAGE_SIZE = 20;
+
 interface SessionsPageProps {
-  sessions: SessionSummary[];
-  loading: boolean;
-  error: string | null;
+  initialSessions: SessionSummary[];
+  projectFilter: string | null;
+  onClearProjectFilter: () => void;
   onSelectSession: (sessionId: string) => void;
 }
 
 export function SessionsPage({
-  sessions,
-  loading,
-  error,
+  initialSessions,
+  projectFilter,
+  onClearProjectFilter,
   onSelectSession,
 }: SessionsPageProps) {
   const [search, setSearch] = useState('');
+  const [debouncedSearch] = useDebouncedValue(search, 250);
+  const [page, setPage] = useState(0);
+  const [sessions, setSessions] = useState<SessionSummary[]>(initialSessions);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const filtered = sessions.filter((s) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      s.id.toLowerCase().includes(q) ||
-      s.project_id.toLowerCase().includes(q) ||
-      s.status.toLowerCase().includes(q)
-    );
-  });
+  useEffect(() => {
+    setPage(0);
+  }, [debouncedSearch, projectFilter]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    fetchSessions({
+      project_id: projectFilter ?? undefined,
+      q: debouncedSearch.trim() || undefined,
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    })
+      .then((rows) => {
+        if (!cancelled) setSessions(rows);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load sessions');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectFilter, debouncedSearch, page]);
 
   return (
     <Stack gap="md">
-      <Group justify="space-between">
-        <Title order={3}>Sessions Explorer</Title>
+      <Group justify="space-between" wrap="wrap">
+        <Group gap="xs">
+          <Title order={3}>Sessions Explorer</Title>
+          {projectFilter && (
+            <Badge
+              variant="light"
+              rightSection={
+                <Button size="compact-xs" variant="transparent" onClick={onClearProjectFilter}>
+                  ×
+                </Button>
+              }
+            >
+              project: {projectFilter}
+            </Badge>
+          )}
+        </Group>
         <TextInput
-          placeholder="Filter by session, project, or status..."
+          placeholder="Search session or project (server)..."
           leftSection={<IconSearch size={14} />}
           value={search}
           onChange={(e) => setSearch(e.currentTarget.value)}
@@ -53,7 +96,7 @@ export function SessionsPage({
           <Skeleton height={36} />
           <Skeleton height={36} />
         </Stack>
-      ) : filtered.length === 0 ? (
+      ) : sessions.length === 0 ? (
         <Text c="dimmed" size="sm">
           No sessions found. Import a JSONL session via CLI or POST /v1/events/jsonl.
         </Text>
@@ -69,7 +112,7 @@ export function SessionsPage({
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {filtered.map((s) => (
+            {sessions.map((s) => (
               <Table.Tr key={s.id}>
                 <Table.Td ff="monospace">{s.id}</Table.Td>
                 <Table.Td>{s.project_id}</Table.Td>
@@ -89,6 +132,25 @@ export function SessionsPage({
           </Table.Tbody>
         </Table>
       )}
+
+      <Group justify="space-between">
+        <Text size="xs" c="dimmed">
+          Page {page + 1} · Showing {sessions.length} items
+        </Text>
+        <Group gap="xs">
+          <Button size="xs" variant="default" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+            Previous
+          </Button>
+          <Button
+            size="xs"
+            variant="default"
+            disabled={sessions.length < PAGE_SIZE}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            Next
+          </Button>
+        </Group>
+      </Group>
     </Stack>
   );
 }

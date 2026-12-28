@@ -105,11 +105,13 @@ cd apps/dashboard && npm install && npm run dev
 
 ## Benchmark Results
 
-Measured on **2026-12-28** on WSL2 `Linux 6.18.58.1-microsoft-standard-WSL2 x86_64` (24 vCPUs, 15 GiB RAM, `blood 0.0.25 --release`) via [`benchmarks/ingestion/run_benchmark.sh`](benchmarks/ingestion/run_benchmark.sh):
+Measured on **2026-12-28** on WSL2 `Linux 6.18.58.1-microsoft-standard-WSL2 x86_64` (24 vCPUs, 15 GiB RAM, `blood 0.0.25 --release`) on the `v0.1.0` release candidate:
 
-| Workload | Result |
-|---|---|
-| 10,000 synthetic JSONL events (parse + validate + redact + SQLite v2 transaction) | **1,086 ms** (**9,208 events/sec**) |
+| Workload | Script | Result |
+|---|---|---|
+| 10,000 synthetic JSONL events (parse + validate + redact + SQLite v3 transaction) | [`run_benchmark.sh`](benchmarks/ingestion/run_benchmark.sh) | **1,479 ms** (**6,761 events/sec**) |
+| 10,000 synthetic JSONL events (parse + validate `--dry-run`) | [`run_parse_bench.sh`](benchmarks/parsing/run_parse_bench.sh) | **67 ms** |
+| 10,000-event import peak memory (RSS) | [`run_memory_bench.sh`](benchmarks/memory/run_memory_bench.sh) | **20,544 KB** (~20.1 MB) |
 
 ---
 

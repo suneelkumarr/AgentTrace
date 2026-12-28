@@ -35,11 +35,6 @@ export function App() {
     setActiveTab(tab);
   };
 
-  const filteredSessions = projectFilter
-    ? sessions.filter((s) => s.project_id === projectFilter)
-    : sessions;
-  const errorTraces = traces.filter((t) => t.status === 'error');
-
   return (
     <DashboardLayout
       activeTab={activeTab}
@@ -66,9 +61,9 @@ export function App() {
         />
       ) : activeTab === 'sessions' ? (
         <SessionsPage
-          sessions={filteredSessions}
-          loading={loading}
-          error={loadError}
+          initialSessions={sessions}
+          projectFilter={projectFilter}
+          onClearProjectFilter={() => setProjectFilter(null)}
           onSelectSession={(sid) => {
             setSessionFilter(sid);
             setActiveTab('traces');
@@ -77,10 +72,9 @@ export function App() {
       ) : activeTab === 'errors' ? (
         <TracesPage
           title="Error Traces"
-          traces={errorTraces}
-          loading={loading}
-          error={loadError}
+          initialTraces={traces.filter((t) => t.status === 'error')}
           sessionFilter={null}
+          forcedStatus="error"
           onClearSessionFilter={() => setSessionFilter(null)}
           onSelectTrace={setSelectedTraceId}
         />
@@ -98,9 +92,7 @@ export function App() {
       ) : (
         <TracesPage
           title="Traces"
-          traces={traces}
-          loading={loading}
-          error={loadError}
+          initialTraces={traces}
           sessionFilter={sessionFilter}
           onClearSessionFilter={() => setSessionFilter(null)}
           onSelectTrace={setSelectedTraceId}
