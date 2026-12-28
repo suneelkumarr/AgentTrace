@@ -153,7 +153,7 @@ See [Integrations Guide](docs/integrations/README.md).
 
 ## Roadmap & Contributing
 
-- [Developer Guide](docs/developer-guide.md) · [Seeded Demo](examples/demo/README.md) · [Architecture Overview](docs/architecture/overview.md)
+- [Developer Guide](docs/developer-guide.md) · [Design System](docs/design-system.md) · [Seeded Demo](examples/demo/README.md) · [Architecture Overview](docs/architecture/overview.md)
 - [Roadmap](ROADMAP.md) · [8-Week Engineering & SDLC Roadmap](docs/development/AGENTTRACE_8_WEEK_ROADMAP.md) · [8-Week Implementation Plan](docs/architecture/implementation-plan.md)
 - [Contributing Guide](CONTRIBUTING.md) · [Engineering Constitution](AGENTS.md) · [Security Policy](SECURITY.md)
 - **License:** [Apache-2.0](LICENSE)

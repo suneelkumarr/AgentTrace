@@ -11,6 +11,8 @@ import type { HealthResponse, OverviewMetrics } from '../types/trace';
 interface OverviewPageProps {
   metrics: OverviewMetrics | null;
   loading: boolean;
+  refreshing: boolean;
+  lastUpdated: Date | null;
   error: string | null;
   health: HealthResponse | null;
   healthError: string | null;
@@ -18,7 +20,7 @@ interface OverviewPageProps {
   onRefresh: () => Promise<void>;
 }
 
-export function OverviewPage({ metrics, loading, error, health, healthError, onNavigate, onRefresh }: OverviewPageProps) {
+export function OverviewPage({ metrics, loading, refreshing, lastUpdated, error, health, healthError, onNavigate, onRefresh }: OverviewPageProps) {
   const values = {
     projects: metrics?.total_projects ?? 0,
     sessions: metrics?.total_sessions ?? 0,
@@ -51,14 +53,14 @@ export function OverviewPage({ metrics, loading, error, health, healthError, onN
         eyebrow='Local telemetry'
         title='Overview'
         description='A private, local view of coding-agent execution stored in SQLite. Secrets are redacted before persistence.'
-        actions={<Button variant='default' leftSection={<IconRefresh size={16} />} loading={loading} onClick={() => void onRefresh()}>Refresh</Button>}
+        actions={(<Group gap='sm' align='center' wrap='wrap'>{lastUpdated && <Text size='xs' c='dimmed' aria-live='polite' aria-atomic='true'>Updated {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</Text>}<Button variant='default' leftSection={<IconRefresh size={16} />} loading={loading || refreshing} onClick={() => void onRefresh()}>Refresh</Button></Group>)}
       />
 
       {error && (
         <Alert color='red' icon={<IconAlertTriangle size={18} />} title='Overview metrics unavailable'>
           <Stack gap='sm'>
             <Text size='sm'>{error}</Text>
-            <Group><Button size='xs' color='red' variant='light' onClick={() => void onRefresh()}>Retry</Button></Group>
+            <Group><Button size='xs' color='red' variant='light' loading={refreshing} onClick={() => void onRefresh()}>Retry</Button></Group>
           </Stack>
         </Alert>
       )}
@@ -86,7 +88,7 @@ export function OverviewPage({ metrics, loading, error, health, healthError, onN
                 <Text size='xs' c='dimmed'>Applied before storage</Text>
               </Stack>
             </Group>
-          <Group gap='sm' wrap='nowrap'>
+          <Group gap='sm' wrap='nowrap' role='img' aria-label={`Error trace rate ${errorRate.toFixed(1)} percent, ${values.errors} of ${values.traces} traces`}>
             <RingProgress
               size={76}
               thickness={7}
@@ -125,7 +127,7 @@ export function OverviewPage({ metrics, loading, error, health, healthError, onN
           <Paper withBorder p='lg' className='surface-card' h='100%'>
             <Group justify='space-between' mb='md'>
               <Stack gap={2}>
-                <Title order={4}>Telemetry composition</Title>
+                <Title order={2} style={{ fontSize: 20 }}>Telemetry composition</Title>
                 <Text size='xs' c='dimmed'>Relative scale uses a square-root transform so smaller collections remain visible.</Text>
               </Stack>
               <Badge variant='light' color='brand' leftSection={<IconLayersIntersect size={12} />}>SQLite</Badge>
@@ -137,7 +139,7 @@ export function OverviewPage({ metrics, loading, error, health, healthError, onN
                     <Group gap='xs'><ThemeIcon size={26} radius='sm' variant='light' color={item.color}>{item.icon}</ThemeIcon><Text size='sm' fw={600}>{item.label}</Text></Group>
                     <Text size='sm' fw={700} ff='monospace'>{formatNumber(item.value)}</Text>
                   </Group>
-                  <Progress value={item.value === 0 ? 0 : Math.max(2, Math.sqrt(item.value / maxComposition) * 100)} color={item.color} size='sm' radius='xl' />
+                  <Progress value={item.value === 0 ? 0 : Math.max(2, Math.sqrt(item.value / maxComposition) * 100)} color={item.color} size='sm' radius='xl' aria-label={`${item.label}: ${item.value}`} />
                 </Stack>
               ))}
             </Stack>
@@ -145,7 +147,7 @@ export function OverviewPage({ metrics, loading, error, health, healthError, onN
         </Grid.Col>
         <Grid.Col span={{ base: 12, lg: 5 }}>
           <Paper withBorder p='lg' className='surface-card' h='100%'>
-            <Title order={4}>Investigation shortcuts</Title>
+            <Title order={2} style={{ fontSize: 20 }}>Investigation shortcuts</Title>
             <Text size='xs' c='dimmed' mt={4} mb='md'>Move from aggregate health to the exact execution path.</Text>
             <Stack gap='xs'>
               {shortcuts.map((item) => (

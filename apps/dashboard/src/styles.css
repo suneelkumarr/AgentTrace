@@ -6,7 +6,7 @@
   --at-border: rgba(148, 163, 184, 0.16);
   --at-border-strong: rgba(148, 163, 184, 0.3);
   --at-text: #e6edf7;
-  --at-muted: #94a3b8;
+  --at-muted: #a3b3c7;
   --at-accent: #22d3ee;
   --at-accent-soft: rgba(34, 211, 238, 0.11);
   --at-danger: #fb7185;
@@ -35,6 +35,22 @@ button, input, select, textarea { transition: border-color 160ms ease, backgroun
 *::-webkit-scrollbar { width: 8px; height: 8px; }
 *::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.45); border-radius: 999px; }
 
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.skip-link {
+  position: fixed; top: -100px; left: 16px; z-index: 1000;
+  padding: 10px 14px; border-radius: 10px; background: var(--at-accent);
+  color: #04202b; font-weight: 750; text-decoration: none;
+}
+.skip-link:focus { top: 12px; }
+.mantine-Button-root { min-height: 36px; }
+.mantine-ActionIcon-root { min-width: 28px; min-height: 28px; }
+.mantine-Input-input { min-height: 40px; }
+.mantine-SegmentedControl-root { min-height: 38px; }
+.mantine-NavLink-root { min-height: 42px; }
+
 .app-header {
   background: rgba(7, 11, 18, 0.88) !important;
   border-bottom: 1px solid var(--at-border);
@@ -45,6 +61,7 @@ button, input, select, textarea { transition: border-color 160ms ease, backgroun
   border-right: 1px solid var(--at-border);
 }
 .app-main { background: transparent; max-width: 100vw; overflow-x: clip; }
+.app-main:focus { outline: none; }
 .page-shell { box-sizing: border-box; width: 100%; max-width: 1440px; margin: 0 auto; padding: clamp(20px, 3vw, 36px); }
 .brand-mark {
   width: 38px; height: 38px; display: grid; place-items: center; flex: 0 0 auto;
@@ -53,7 +70,7 @@ button, input, select, textarea { transition: border-color 160ms ease, backgroun
   box-shadow: 0 8px 24px rgba(34, 211, 238, 0.22), inset 0 1px 0 rgba(255,255,255,0.45);
 }
 .nav-section-label {
-  padding: 0 10px; color: #64748b; font-size: 11px; font-weight: 700;
+  padding: 0 10px; color: #8fa1b8; font-size: 11px; font-weight: 700;
   letter-spacing: 0.12em; text-transform: uppercase;
 }
 .nav-link { border-radius: 10px; color: var(--at-muted); padding: 9px 10px; }
@@ -68,7 +85,7 @@ button, input, select, textarea { transition: border-color 160ms ease, backgroun
   color: var(--at-accent); font-size: 11px; font-weight: 750;
   letter-spacing: 0.14em; text-transform: uppercase;
 }
-.page-title { letter-spacing: -0.025em; line-height: 1.12; }
+.page-title { font-size: clamp(28px, 3vw, 36px); letter-spacing: -0.025em; line-height: 1.12; }
 .surface-card {
   background: linear-gradient(180deg, rgba(255,255,255,0.025), rgba(255,255,255,0)), var(--at-surface);
   border-color: var(--at-border);
@@ -82,7 +99,7 @@ button, input, select, textarea { transition: border-color 160ms ease, backgroun
 .metric-value { font-variant-numeric: tabular-nums; letter-spacing: -0.035em; }
 .toolbar-card { background: rgba(13, 21, 34, 0.82); border-color: var(--at-border); }
 .data-table th {
-  color: #7c8da6; background: rgba(148, 163, 184, 0.055);
+  color: #a8b8cc; background: rgba(148, 163, 184, 0.055);
   font-size: 11px; font-weight: 750; letter-spacing: 0.09em; text-transform: uppercase;
   white-space: nowrap;
 }
@@ -142,4 +159,9 @@ button, input, select, textarea { transition: border-color 160ms ease, backgroun
     animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
     scroll-behavior: auto !important; transition-duration: 0.01ms !important;
   }
+}
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
+  .surface-card, .toolbar-card, .span-row, .empty-state { border: 1px solid CanvasText; }
+  .metric-card::before { background: Highlight; }
 }

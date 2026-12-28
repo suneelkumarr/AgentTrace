@@ -7,14 +7,20 @@ export function useAgentTraceData() {
   const [healthError, setHealthError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<OverviewMetrics | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const refreshOverview = useCallback(async () => {
+    setRefreshing(true);
     try {
       setMetrics(await fetchOverview());
+      setLastUpdated(new Date());
       setLoadError(null);
     } catch (err: unknown) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load overview');
+    } finally {
+      setRefreshing(false);
     }
   }, []);
 
@@ -41,6 +47,7 @@ export function useAgentTraceData() {
 
         if (overviewRes.status === 'fulfilled') {
           setMetrics(overviewRes.value);
+          setLastUpdated(new Date());
         } else {
           setLoadError(
             overviewRes.reason instanceof Error
@@ -63,6 +70,8 @@ export function useAgentTraceData() {
     healthError,
     metrics,
     loading,
+    refreshing,
+    lastUpdated,
     loadError,
     refreshOverview,
   };

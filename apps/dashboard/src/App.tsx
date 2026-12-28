@@ -1,20 +1,33 @@
-import { useState } from 'react';
+import { Skeleton, Stack, Text } from '@mantine/core';
+import { lazy, Suspense, useState } from 'react';
 import { useAgentTraceData } from './hooks/useAgentTraceData';
 import { DashboardLayout, type NavTab } from './layouts/DashboardLayout';
-import { IntelligencePage } from './pages/IntelligencePage';
 import { OverviewPage } from './pages/OverviewPage';
-import { ProjectsPage } from './pages/ProjectsPage';
-import { SessionsPage } from './pages/SessionsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { TraceDetailPage } from './pages/TraceDetailPage';
-import { TracesPage } from './pages/TracesPage';
+
+const ProjectsPage = lazy(() => import('./pages/ProjectsPage').then((module) => ({ default: module.ProjectsPage })));
+const SessionsPage = lazy(() => import('./pages/SessionsPage').then((module) => ({ default: module.SessionsPage })));
+const TracesPage = lazy(() => import('./pages/TracesPage').then((module) => ({ default: module.TracesPage })));
+const TraceDetailPage = lazy(() => import('./pages/TraceDetailPage').then((module) => ({ default: module.TraceDetailPage })));
+const IntelligencePage = lazy(() => import('./pages/IntelligencePage').then((module) => ({ default: module.IntelligencePage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
+
+function PageLoading() {
+  return (
+    <Stack gap='md' role='status' aria-label='Loading view' aria-busy='true'>
+      <Text size='sm' c='dimmed' aria-live='polite'>Loading view…</Text>
+      <Skeleton height={42} width='42%' />
+      <Skeleton height={180} />
+      <Skeleton height={260} />
+    </Stack>
+  );
+}
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [sessionFilter, setSessionFilter] = useState<string | null>(null);
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
-  const { health, healthError, metrics, loading, loadError, refreshOverview } = useAgentTraceData();
+  const { health, healthError, metrics, loading, refreshing, lastUpdated, loadError, refreshOverview } = useAgentTraceData();
 
   const handleSelectTab = (tab: NavTab) => {
     setSelectedTraceId(null);
@@ -32,35 +45,39 @@ export function App() {
       health={health}
       healthError={healthError}
     >
-      {selectedTraceId ? (
-        <TraceDetailPage traceId={selectedTraceId} onBack={() => setSelectedTraceId(null)} />
-      ) : activeTab === 'overview' ? (
-        <OverviewPage
-          metrics={metrics}
-          loading={loading}
-          error={loadError}
-          health={health}
-          healthError={healthError}
-          onNavigate={handleSelectTab}
-          onRefresh={refreshOverview}
-        />
-      ) : activeTab === 'projects' ? (
-        <ProjectsPage onSelectProject={(pid) => { setProjectFilter(pid); setActiveTab('sessions'); }} />
-      ) : activeTab === 'sessions' ? (
-        <SessionsPage
-          projectFilter={projectFilter}
-          onClearProjectFilter={() => setProjectFilter(null)}
-          onSelectSession={(sid) => { setSessionFilter(sid); setActiveTab('traces'); }}
-        />
-      ) : activeTab === 'errors' ? (
-        <TracesPage title='Error Traces' sessionFilter={null} forcedStatus='error' onClearSessionFilter={() => setSessionFilter(null)} onSelectTrace={setSelectedTraceId} />
-      ) : activeTab === 'intelligence' ? (
-        <IntelligencePage />
-      ) : activeTab === 'settings' ? (
-        <SettingsPage health={health} onSessionDeleted={() => { void refreshOverview(); }} />
-      ) : (
-        <TracesPage title='Traces' sessionFilter={sessionFilter} onClearSessionFilter={() => setSessionFilter(null)} onSelectTrace={setSelectedTraceId} />
-      )}
+      <Suspense fallback={<PageLoading />}>
+        {selectedTraceId ? (
+          <TraceDetailPage traceId={selectedTraceId} onBack={() => setSelectedTraceId(null)} />
+        ) : activeTab === 'overview' ? (
+          <OverviewPage
+            metrics={metrics}
+            loading={loading}
+            refreshing={refreshing}
+            lastUpdated={lastUpdated}
+            error={loadError}
+            health={health}
+            healthError={healthError}
+            onNavigate={handleSelectTab}
+            onRefresh={refreshOverview}
+          />
+        ) : activeTab === 'projects' ? (
+          <ProjectsPage onSelectProject={(pid) => { setProjectFilter(pid); setActiveTab('sessions'); }} />
+        ) : activeTab === 'sessions' ? (
+          <SessionsPage
+            projectFilter={projectFilter}
+            onClearProjectFilter={() => setProjectFilter(null)}
+            onSelectSession={(sid) => { setSessionFilter(sid); setActiveTab('traces'); }}
+          />
+        ) : activeTab === 'errors' ? (
+          <TracesPage title='Error Traces' sessionFilter={null} forcedStatus='error' onClearSessionFilter={() => setSessionFilter(null)} onSelectTrace={setSelectedTraceId} />
+        ) : activeTab === 'intelligence' ? (
+          <IntelligencePage />
+        ) : activeTab === 'settings' ? (
+          <SettingsPage health={health} onSessionDeleted={() => { void refreshOverview(); }} />
+        ) : (
+          <TracesPage title='Traces' sessionFilter={sessionFilter} onClearSessionFilter={() => setSessionFilter(null)} onSelectTrace={setSelectedTraceId} />
+        )}
+      </Suspense>
     </DashboardLayout>
   );
 }

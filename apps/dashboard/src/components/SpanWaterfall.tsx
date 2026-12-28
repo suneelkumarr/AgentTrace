@@ -1,6 +1,7 @@
 import { Badge, Group, Stack, Text, ThemeIcon, UnstyledButton } from '@mantine/core';
 import { IconAlertTriangle, IconCircleCheck } from '@tabler/icons-react';
 import { EmptyState, formatDateTime, StatusBadge } from './ui';
+import type { KeyboardEvent } from 'react';
 import type { SpanTreeRow } from '../services/spanTree';
 
 interface SpanWaterfallProps {
@@ -13,15 +14,28 @@ export function SpanWaterfall({ rows, selectedSpanId, onSelectSpan }: SpanWaterf
   if (rows.length === 0) {
     return <EmptyState icon={<IconCircleCheck size={22} />} title='No spans recorded' description='This trace has no span records available for inspection.' />;
   }
+  const tabbableIndex = Math.max(0, rows.findIndex((row) => row.span.id === selectedSpanId));
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = rows.length - 1;
+    const nextIndex = event.key === 'ArrowDown' ? Math.min(index + 1, last) : event.key === 'ArrowUp' ? Math.max(index - 1, 0) : event.key === 'Home' ? 0 : event.key === 'End' ? last : null;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = rows[nextIndex];
+    onSelectSpan(next.span.id);
+    requestAnimationFrame(() => document.getElementById(`span-row-${next.span.id}`)?.focus());
+  };
+
   return (
-    <Stack gap='xs' role='list' aria-label='Span waterfall'>
-      {rows.map(({ span, depth, orphanParent, events }) => {
+    <Stack gap='xs' role='group' aria-label='Span waterfall'>
+      {rows.map(({ span, depth, orphanParent, events }, index) => {
         const isSelected = span.id === selectedSpanId;
         const isError = span.status === 'error';
         return (
           <UnstyledButton
             key={span.id}
-            role='listitem'
+            id={`span-row-${span.id}`}
+            tabIndex={index === tabbableIndex ? 0 : -1}
+            onKeyDown={(event) => handleKeyDown(event, index)}
             aria-pressed={isSelected}
             aria-label={`Inspect span ${span.name}`}
             className='span-row'

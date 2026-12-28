@@ -75,7 +75,7 @@ export function TraceDetailPage({ traceId, onBack }: TraceDetailPageProps) {
       )}
 
       {loading && !detail ? (
-        <Stack gap='md'><SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing='md'><Skeleton height={118} /><Skeleton height={118} /><Skeleton height={118} /><Skeleton height={118} /></SimpleGrid><Skeleton height={360} /></Stack>
+        <Stack gap='md' role='status' aria-label='Loading trace detail' aria-busy='true'><SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing='md'><Skeleton height={118} /><Skeleton height={118} /><Skeleton height={118} /><Skeleton height={118} /></SimpleGrid><Skeleton height={360} /></Stack>
       ) : detail ? (
         <>
           <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing='md'>
@@ -87,7 +87,7 @@ export function TraceDetailPage({ traceId, onBack }: TraceDetailPageProps) {
           <Grid gutter='md' align='flex-start'>
             <Grid.Col span={{ base: 12, lg: 7 }}>
               <Stack gap='sm'>
-                <Group justify='space-between'><Title order={4}>Span waterfall</Title><Text size='xs' c='dimmed'>{rows.length} spans · select one to inspect</Text></Group>
+                <Group justify='space-between'><Title order={2} style={{ fontSize: 20 }}>Span waterfall</Title><Text size='xs' c='dimmed'>{rows.length} spans · select one to inspect · use ↑ ↓ keys</Text></Group>
                 <SpanWaterfall rows={rows} selectedSpanId={selectedSpanId} onSelectSpan={setSelectedSpanId} />
               </Stack>
             </Grid.Col>

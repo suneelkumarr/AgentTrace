@@ -40,7 +40,7 @@ export function IntelligencePage() {
       {!selectedSession ? (
         <EmptyState icon={<IconBrain size={22} />} title='No session available' description='Import a coding-agent session to inspect repeated commands, failure categories, and latency.' />
       ) : loading ? (
-        <Stack gap='md'><SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing='md'><Skeleton height={118} /><Skeleton height={118} /><Skeleton height={118} /><Skeleton height={118} /></SimpleGrid><Skeleton height={260} /></Stack>
+        <Stack gap='md' role='status' aria-label='Loading session intelligence' aria-busy='true'><SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing='md'><Skeleton height={118} /><Skeleton height={118} /><Skeleton height={118} /><Skeleton height={118} /></SimpleGrid><Skeleton height={260} /></Stack>
       ) : intel ? (
         <>
           <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing='md'>
@@ -51,7 +51,7 @@ export function IntelligencePage() {
           </SimpleGrid>
           <Paper withBorder p='lg' className='surface-card'>
             <Group justify='space-between' mb='md'>
-              <Stack gap={2}><Title order={4}>Repeated commands</Title><Text size='xs' c='dimmed'>Possible retry loops or repeated verification steps.</Text></Stack>
+              <Stack gap={2}><Title order={2} style={{ fontSize: 20 }}>Repeated commands</Title><Text size='xs' c='dimmed'>Possible retry loops or repeated verification steps.</Text></Stack>
               <Badge variant='light' color='yellow' leftSection={<IconTerminal2 size={12} />}>{intel.anomalies.repeated_commands.length} patterns</Badge>
             </Group>
             {intel.anomalies.repeated_commands.length === 0 ? (
@@ -59,12 +59,13 @@ export function IntelligencePage() {
             ) : (
               <Table.ScrollContainer minWidth={680}>
                 <Table className='data-table' verticalSpacing='sm' horizontalSpacing='md'>
+                  <Table.Caption className='sr-only'>Repeated commands in the selected session</Table.Caption>
                   <Table.Thead><Table.Tr><Table.Th>Command</Table.Th><Table.Th w={220}>Relative frequency</Table.Th><Table.Th ta='right'>Count</Table.Th></Table.Tr></Table.Thead>
                   <Table.Tbody>
                     {intel.anomalies.repeated_commands.map((item) => (
                       <Table.Tr key={item.command}>
                         <Table.Td><Text ff='monospace' size='sm' truncate title={item.command}>{item.command}</Text></Table.Td>
-                        <Table.Td><Progress value={(item.count / maxRepeated) * 100} color='yellow' size='sm' radius='xl' /></Table.Td>
+                        <Table.Td><Progress value={(item.count / maxRepeated) * 100} color='yellow' size='sm' radius='xl' aria-label={`${item.command}: ${item.count} occurrences`} /></Table.Td>
                         <Table.Td ta='right'><Badge color='yellow' variant='light'>{item.count}×</Badge></Table.Td>
                       </Table.Tr>
                     ))}
@@ -75,7 +76,7 @@ export function IntelligencePage() {
           </Paper>
           <Paper withBorder p='lg' className='surface-card'>
             <Group justify='space-between' mb='md'>
-              <Stack gap={2}><Title order={4}>Failure categories</Title><Text size='xs' c='dimmed'>Grouped failure signals recorded during the session.</Text></Stack>
+              <Stack gap={2}><Title order={2} style={{ fontSize: 20 }}>Failure categories</Title><Text size='xs' c='dimmed'>Grouped failure signals recorded during the session.</Text></Stack>
               <Badge variant='light' color={intel.anomalies.failure_categories.length > 0 ? 'red' : 'teal'}>{intel.anomalies.failure_categories.length} categories</Badge>
             </Group>
             {intel.anomalies.failure_categories.length === 0 ? (
@@ -85,7 +86,7 @@ export function IntelligencePage() {
                 {intel.anomalies.failure_categories.map((item) => (
                   <Stack key={item.category} gap={6}>
                     <Group justify='space-between'><Text size='sm' fw={650}>{item.category}</Text><Badge color='red' variant='light'>{item.count}</Badge></Group>
-                    <Progress value={(item.count / maxFailure) * 100} color='red' size='sm' radius='xl' />
+                    <Progress value={(item.count / maxFailure) * 100} color='red' size='sm' radius='xl' aria-label={`${item.category}: ${item.count} failures`} />
                   </Stack>
                 ))}
               </Stack>

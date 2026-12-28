@@ -72,8 +72,8 @@ export function SessionPicker({ value, onChange, placeholder, label = 'Session',
         <Group justify='space-between'>
           <Text size='xs' c='dimmed'>Page {page + 1} · {sessions.length} sessions</Text>
           <Group gap='xs'>
-            <Button size='compact-xs' variant='default' disabled={page === 0} leftSection={<IconChevronLeft size={13} />} onClick={() => setPage((current) => current - 1)}>Previous</Button>
-            <Button size='compact-xs' variant='default' disabled={sessions.length < PAGE_SIZE} rightSection={<IconChevronRight size={13} />} onClick={() => setPage((current) => current + 1)}>Next</Button>
+            <Button size='xs' variant='default' disabled={page === 0} aria-label='Previous page of sessions' leftSection={<IconChevronLeft size={13} />} onClick={() => setPage((current) => current - 1)}>Previous</Button>
+            <Button size='xs' variant='default' disabled={sessions.length < PAGE_SIZE} aria-label='Next page of sessions' rightSection={<IconChevronRight size={13} />} onClick={() => setPage((current) => current + 1)}>Next</Button>
           </Group>
         </Group>
       )}

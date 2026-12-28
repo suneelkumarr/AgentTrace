@@ -30,7 +30,7 @@ export function PageHeader({ eyebrow, title, description, actions }: PageHeaderP
     <Group justify='space-between' align='flex-start' wrap='wrap' gap='md'>
       <Stack gap={5} maw={780}>
         <Text className='eyebrow'>{eyebrow}</Text>
-        <Title order={2} className='page-title'>{title}</Title>
+        <Title order={1} className='page-title'>{title}</Title>
         {description && <Text c='dimmed' size='sm' lh={1.65}>{description}</Text>}
       </Stack>
       {actions && <Group gap='xs' wrap='wrap'>{actions}</Group>}
@@ -60,7 +60,7 @@ export function MetricCard({ label, value, detail, icon, tone = 'cyan' }: Metric
           <Text size='28px' fw={760} lh={1.1} className='metric-value'>{value}</Text>
           {detail && <Text size='xs' c='dimmed' lh={1.5}>{detail}</Text>}
         </Stack>
-        <ThemeIcon size={38} radius='md' variant='light' color={tone === 'cyan' ? 'brand' : tone}>{icon}</ThemeIcon>
+        <ThemeIcon size={38} radius='md' variant='light' color={tone === 'cyan' ? 'brand' : tone} aria-hidden='true'>{icon}</ThemeIcon>
       </Group>
     </Paper>
   );
@@ -78,7 +78,7 @@ export function StatusBadge({ status }: { status: string }) {
           ? 'yellow'
           : 'gray';
   return (
-    <Badge color={color} variant='light' leftSection={<span className='status-dot' />}>
+    <Badge color={color} variant='light' leftSection={<span className='status-dot' aria-hidden='true' />}>
       {status}
     </Badge>
   );
@@ -95,8 +95,8 @@ export function EmptyState({ icon, title, description, action }: EmptyStateProps
   return (
     <Paper withBorder p='xl' className='empty-state'>
       <Stack align='center' gap='sm' ta='center' maw={560} mx='auto'>
-        <ThemeIcon size={46} radius='lg' variant='light' color='brand'>{icon}</ThemeIcon>
-        <Title order={4}>{title}</Title>
+        <ThemeIcon size={46} radius='lg' variant='light' color='brand' aria-hidden='true'>{icon}</ThemeIcon>
+        <Title order={2} style={{ fontSize: 20 }}>{title}</Title>
         <Text size='sm' c='dimmed' lh={1.65}>{description}</Text>
         {action}
       </Stack>
@@ -114,11 +114,11 @@ interface PaginationControlsProps {
 
 export function PaginationControls({ page, count, pageSize, label, onPageChange }: PaginationControlsProps) {
   return (
-    <Group justify='space-between' wrap='wrap'>
-      <Text size='xs' c='dimmed'>Page {page + 1} · Showing {count} {label}</Text>
+    <Group component='nav' aria-label={`${label} pagination`} justify='space-between' wrap='wrap'>
+      <Text size='xs' c='dimmed' aria-live='polite' aria-atomic='true'>Page {page + 1} · Showing {count} {label}</Text>
       <Group gap='xs'>
-        <Button size='xs' variant='default' disabled={page === 0} leftSection={<IconChevronLeft size={14} />} onClick={() => onPageChange(page - 1)}>Previous</Button>
-        <Button size='xs' variant='default' disabled={count < pageSize} rightSection={<IconChevronRight size={14} />} onClick={() => onPageChange(page + 1)}>Next</Button>
+        <Button size='sm' variant='default' disabled={page === 0} aria-label={`Previous page of ${label}`} leftSection={<IconChevronLeft size={14} />} onClick={() => onPageChange(page - 1)}>Previous</Button>
+        <Button size='sm' variant='default' disabled={count < pageSize} aria-label={`Next page of ${label}`} rightSection={<IconChevronRight size={14} />} onClick={() => onPageChange(page + 1)}>Next</Button>
       </Group>
     </Group>
   );
@@ -131,8 +131,8 @@ export function FilterChip({ label, value, onClear }: { label: string; value: st
       color='brand'
       maw='100%'
       rightSection={
-        <ActionIcon size='xs' variant='transparent' color='brand' aria-label={`Clear ${label} filter`} onClick={onClear}>
-          <IconX size={12} />
+        <ActionIcon size='sm' variant='transparent' color='brand' aria-label={`Clear ${label} filter`} onClick={onClear}>
+          <IconX size={14} />
         </ActionIcon>
       }
     >
@@ -148,8 +148,8 @@ export function IdText({ value, maxWidth = 340 }: { value: string; maxWidth?: nu
       <CopyButton value={value} timeout={1800}>
         {({ copied, copy }) => (
           <Tooltip label={copied ? 'Copied' : 'Copy ID'} withArrow>
-            <ActionIcon size='sm' variant='subtle' color={copied ? 'teal' : 'gray'} aria-label={`Copy ${value}`} onClick={copy}>
-              {copied ? <IconCheck size={13} /> : <IconCopy size={13} />}
+            <ActionIcon size='sm' variant='subtle' color={copied ? 'teal' : 'gray'} aria-label={copied ? `Copied ${value}` : `Copy ${value}`} onClick={copy}>
+              {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
             </ActionIcon>
           </Tooltip>
         )}

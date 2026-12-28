@@ -71,18 +71,19 @@ export function TracesPage({ title, sessionFilter, forcedStatus, onClearSessionF
             />
             {sessionFilter && <FilterChip label='Session' value={sessionFilter} onClear={onClearSessionFilter} />}
           </Group>
-          <Text size='xs' c='dimmed'>{traces.length} shown · server-side search</Text>
+          <Text size='xs' c='dimmed' aria-live='polite' aria-atomic='true'>{traces.length} shown · server-side search</Text>
         </Group>
       </Paper>
       {error && <Alert color='red' icon={<IconAlertTriangle size={18} />} title='Failed to load traces'>{error}</Alert>}
       {loading ? (
-        <Paper withBorder p='lg' className='surface-card'><Stack gap='sm'><Skeleton height={42} /><Skeleton height={42} /><Skeleton height={42} /></Stack></Paper>
+        <Paper withBorder p='lg' className='surface-card' role='status' aria-label='Loading traces' aria-busy='true'><Stack gap='sm'><Skeleton height={42} /><Skeleton height={42} /><Skeleton height={42} /></Stack></Paper>
       ) : traces.length === 0 ? (
         <EmptyState icon={isErrorView ? <IconAlertTriangle size={22} /> : <IconTimeline size={22} />} title={isErrorView ? 'No error traces found' : 'No traces found'} description='Adjust the search or status filter, or import additional local session telemetry.' />
       ) : (
         <Paper withBorder p={0} className='surface-card' style={{ overflow: 'hidden' }}>
           <Table.ScrollContainer minWidth={980}>
             <Table className='data-table' highlightOnHover verticalSpacing='sm' horizontalSpacing='lg'>
+              <Table.Caption className='sr-only'>{title}</Table.Caption>
               <Table.Thead><Table.Tr><Table.Th>Trace ID</Table.Th><Table.Th>Session ID</Table.Th><Table.Th>Status</Table.Th><Table.Th>Started</Table.Th><Table.Th ta='right'>Action</Table.Th></Table.Tr></Table.Thead>
               <Table.Tbody>
                 {traces.map((trace) => (

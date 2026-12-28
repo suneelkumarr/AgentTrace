@@ -53,18 +53,19 @@ export function SessionsPage({ projectFilter, onClearProjectFilter, onSelectSess
             />
             {projectFilter && <FilterChip label='Project' value={projectFilter} onClear={onClearProjectFilter} />}
           </Group>
-          <Text size='xs' c='dimmed'>{sessions.length} shown · server-side search</Text>
+          <Text size='xs' c='dimmed' aria-live='polite' aria-atomic='true'>{sessions.length} shown · server-side search</Text>
         </Group>
       </Paper>
       {error && <Alert color='red' icon={<IconAlertTriangle size={18} />} title='Failed to load sessions'>{error}</Alert>}
       {loading ? (
-        <Paper withBorder p='lg' className='surface-card'><Stack gap='sm'><Skeleton height={42} /><Skeleton height={42} /><Skeleton height={42} /></Stack></Paper>
+        <Paper withBorder p='lg' className='surface-card' role='status' aria-label='Loading sessions' aria-busy='true'><Stack gap='sm'><Skeleton height={42} /><Skeleton height={42} /><Skeleton height={42} /></Stack></Paper>
       ) : sessions.length === 0 ? (
         <EmptyState icon={<IconHistory size={22} />} title='No sessions found' description='Import a JSONL session through the CLI or POST /v1/events/jsonl, or adjust the current search and filters.' />
       ) : (
         <Paper withBorder p={0} className='surface-card' style={{ overflow: 'hidden' }}>
           <Table.ScrollContainer minWidth={900}>
             <Table className='data-table' highlightOnHover verticalSpacing='sm' horizontalSpacing='lg'>
+              <Table.Caption className='sr-only'>Coding-agent sessions</Table.Caption>
               <Table.Thead><Table.Tr><Table.Th>Session ID</Table.Th><Table.Th>Project</Table.Th><Table.Th>Status</Table.Th><Table.Th>Started</Table.Th><Table.Th ta='right'>Action</Table.Th></Table.Tr></Table.Thead>
               <Table.Tbody>
                 {sessions.map((session) => (

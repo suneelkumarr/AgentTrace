@@ -49,7 +49,7 @@ export function SettingsPage({ health, onSessionDeleted }: SettingsPageProps) {
           <Paper key={item.title} withBorder p='lg' className='surface-card'>
             <Stack gap='sm'>
               <Group justify='space-between'><ThemeIcon size={40} radius='md' variant='light' color='teal'>{item.icon}</ThemeIcon><Badge variant='light' color='teal'>{item.badge}</Badge></Group>
-              <Title order={4}>{item.title}</Title>
+              <Title order={2} style={{ fontSize: 20 }}>{item.title}</Title>
               <Text size='sm' c='dimmed' lh={1.65}>{item.description}</Text>
             </Stack>
           </Paper>
@@ -59,7 +59,7 @@ export function SettingsPage({ health, onSessionDeleted }: SettingsPageProps) {
         <Stack gap='md'>
           <Group gap='sm'>
             <ThemeIcon size={40} radius='md' variant='light' color='red'><IconTrash size={20} /></ThemeIcon>
-            <Stack gap={2}><Title order={4}>Session retention and deletion</Title><Text size='sm' c='dimmed'>Permanently remove a session and its traces, spans, and events from local SQLite storage.</Text></Stack>
+            <Stack gap={2}><Title order={2} style={{ fontSize: 20 }}>Session retention and deletion</Title><Text size='sm' c='dimmed'>Permanently remove a session and its traces, spans, and events from local SQLite storage.</Text></Stack>
           </Group>
           <Group align='flex-end' wrap='wrap'>
             <SessionPicker value={targetSession} onChange={setTargetSession} label='Session to delete' placeholder='Search session to delete' refreshKey={refreshKey} width={460} />

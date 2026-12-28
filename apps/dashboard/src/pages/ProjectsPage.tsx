@@ -44,18 +44,19 @@ export function ProjectsPage({ onSelectProject }: { onSelectProject: (projectId:
             maw={440}
             miw={240}
           />
-          <Text size='xs' c='dimmed'>{projects.length} shown · server-side search</Text>
+          <Text size='xs' c='dimmed' aria-live='polite' aria-atomic='true'>{projects.length} shown · server-side search</Text>
         </Group>
       </Paper>
       {error && <Alert color='red' icon={<IconAlertTriangle size={18} />} title='Failed to load projects'>{error}</Alert>}
       {loading ? (
-        <Paper withBorder p='lg' className='surface-card'><Stack gap='sm'><Skeleton height={42} /><Skeleton height={42} /><Skeleton height={42} /></Stack></Paper>
+        <Paper withBorder p='lg' className='surface-card' role='status' aria-label='Loading projects' aria-busy='true'><Stack gap='sm'><Skeleton height={42} /><Skeleton height={42} /><Skeleton height={42} /></Stack></Paper>
       ) : projects.length === 0 ? (
         <EmptyState icon={<IconFolder size={22} />} title='No projects found' description={search ? 'Try a different search term.' : 'Import a coding-agent session or seed the demo data to create the first project.'} />
       ) : (
         <Paper withBorder p={0} className='surface-card' style={{ overflow: 'hidden' }}>
           <Table.ScrollContainer minWidth={760}>
             <Table className='data-table' highlightOnHover verticalSpacing='sm' horizontalSpacing='lg'>
+              <Table.Caption className='sr-only'>Local projects</Table.Caption>
               <Table.Thead><Table.Tr><Table.Th>Project</Table.Th><Table.Th>Project ID</Table.Th><Table.Th>Storage</Table.Th><Table.Th ta='right'>Action</Table.Th></Table.Tr></Table.Thead>
               <Table.Tbody>
                 {projects.map((project) => (

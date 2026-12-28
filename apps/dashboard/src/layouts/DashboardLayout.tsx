@@ -1,4 +1,4 @@
-import { AppShell, Badge, Box, Burger, Group, NavLink, Paper, Stack, Text, ThemeIcon, Title } from '@mantine/core';
+import { AppShell, Badge, Box, Burger, Group, NavLink, Paper, Stack, Text, ThemeIcon } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import {
   IconActivity, IconAlertTriangle, IconBrain, IconDatabase, IconFolder,
@@ -60,7 +60,9 @@ export function DashboardLayout({ activeTab, selectedTraceId, metrics, onSelectT
   };
 
   return (
-    <AppShell
+    <>
+      <a className='skip-link' href='#main-content'>Skip to main content</a>
+      <AppShell
       header={{ height: 64 }}
       navbar={{ width: 252, breakpoint: 'sm', collapsed: { mobile: !opened } }}
       padding={0}
@@ -68,10 +70,10 @@ export function DashboardLayout({ activeTab, selectedTraceId, metrics, onSelectT
       <AppShell.Header className='app-header'>
         <Group h='100%' px='lg' justify='space-between' wrap='nowrap'>
           <Group gap='sm' wrap='nowrap' miw={0}>
-            <Burger opened={opened} onClick={toggle} hiddenFrom='sm' size='sm' aria-label='Toggle navigation' />
+            <Burger opened={opened} onClick={toggle} hiddenFrom='sm' size='sm' aria-label='Toggle navigation' aria-expanded={opened} aria-controls='primary-navigation' />
             <div className='brand-mark' aria-hidden='true'><IconActivity size={21} stroke={2.2} /></div>
             <Stack gap={0} miw={0}>
-              <Title order={4} lh={1.1}>AgentTrace</Title>
+              <Text size='lg' fw={760} lh={1.1}>AgentTrace</Text>
               <Text size='xs' c='dimmed' className='header-subtitle'>Local-first forensic debugger</Text>
             </Stack>
             <Text size='sm' c='dimmed' visibleFrom='lg' ml='lg'>
@@ -83,11 +85,11 @@ export function DashboardLayout({ activeTab, selectedTraceId, metrics, onSelectT
               <Badge variant='outline' color='gray' leftSection={<IconLock size={12} />}>Local only</Badge>
             </Box>
             {health ? (
-              <Badge className='health-badge' color='teal' variant='light' leftSection={<span className='status-dot' />}>
+              <Badge className='health-badge' color='teal' variant='light' role='status' aria-live='polite' leftSection={<span className='status-dot' aria-hidden='true' />}>
                 {health.service} v{health.version}
               </Badge>
             ) : (
-              <Badge className='health-badge' color='red' variant='light' leftSection={<span className='status-dot' />} title={healthError ?? 'Backend unreachable'}>
+              <Badge className='health-badge' color='red' variant='light' role='status' aria-live='polite' leftSection={<span className='status-dot' aria-hidden='true' />} title={healthError ?? 'Backend unreachable'}>
                 Backend offline
               </Badge>
             )}
@@ -107,7 +109,7 @@ export function DashboardLayout({ activeTab, selectedTraceId, metrics, onSelectT
             </Group>
           </Paper>
 
-          <Stack gap='lg' component='nav' aria-label='Primary navigation'>
+          <Stack gap='lg' component='nav' id='primary-navigation' aria-label='Primary navigation'>
             {groups.map((group) => (
               <Stack key={group.label} gap={4}>
                 <Text className='nav-section-label'>{group.label}</Text>
@@ -122,7 +124,7 @@ export function DashboardLayout({ activeTab, selectedTraceId, metrics, onSelectT
                       rightSection={item.count !== undefined ? (
                         <Badge size='xs' variant='light' color={item.tab === 'errors' && item.count > 0 ? 'red' : 'gray'}>{item.count}</Badge>
                       ) : undefined}
-                      active={activeTab === item.tab}
+                      active={activeTab === item.tab} aria-current={activeTab === item.tab ? 'page' : undefined}
                       onClick={() => handleSelect(item.tab)}
                     />
                   );
@@ -144,9 +146,10 @@ export function DashboardLayout({ activeTab, selectedTraceId, metrics, onSelectT
         </Stack>
       </AppShell.Navbar>
 
-      <AppShell.Main className='app-main'>
+      <AppShell.Main className='app-main' id='main-content' tabIndex={-1}>
         <Box className='page-shell'>{children}</Box>
       </AppShell.Main>
-    </AppShell>
+      </AppShell>
+    </>
   );
 }

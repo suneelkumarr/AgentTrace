@@ -14,7 +14,7 @@ export function SpanInspector({ row }: { row: SpanTreeRow | null }) {
         <Group justify='space-between' align='flex-start' wrap='nowrap'>
           <Stack gap={2} miw={0}>
             <Text className='eyebrow'>Span inspector</Text>
-            <Title order={4} title={span.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{span.name}</Title>
+            <Title order={2} title={span.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{span.name}</Title>
           </Stack>
           <StatusBadge status={span.status} />
         </Group>
