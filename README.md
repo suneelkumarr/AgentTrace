@@ -110,13 +110,13 @@ cd apps/dashboard && npm install && npm run dev
 
 ## Benchmark Results
 
-Measured on **2026-12-28 at 05:09 UTC** on WSL2 `Linux 6.18.58.1-microsoft-standard-WSL2 x86_64` (24 vCPUs, 15 GiB RAM, `blood 0.0.25 --release`) on the Priority 2 release-candidate working tree based on commit `8916e6e` (uncommitted Priority 1 and Priority 2 changes included; benchmark scripts reported `working_tree=dirty`):
+Measured on **2026-12-28 at 05:42 UTC** on WSL2 `Linux 6.18.58.1-microsoft-standard-WSL2 x86_64` (24 vCPUs, 15 GiB RAM, `blood 0.0.25 --release`) from a clean clone of release-candidate commit `698098d` (benchmark scripts reported `working_tree=clean`):
 
 | Workload | Script | Result |
 |---|---|---|
-| 10,000 synthetic JSONL events (parse + validate + redact + SQLite v3 transaction) | [`run_benchmark.sh`](benchmarks/ingestion/run_benchmark.sh) | **1,206 ms** (**8,291 events/sec**) |
-| 10,000 synthetic JSONL events (parse + validate `--dry-run`) | [`run_parse_bench.sh`](benchmarks/parsing/run_parse_bench.sh) | **59 ms** |
-| 10,000-event import peak memory (RSS) | [`run_memory_bench.sh`](benchmarks/memory/run_memory_bench.sh) | **20,568 KB** (~20.1 MB) |
+| 10,000 synthetic JSONL events (parse + validate + redact + SQLite v3 transaction) | [`run_benchmark.sh`](benchmarks/ingestion/run_benchmark.sh) | **1,064 ms** (**9,398 events/sec**) |
+| 10,000 synthetic JSONL events (parse + validate `--dry-run`) | [`run_parse_bench.sh`](benchmarks/parsing/run_parse_bench.sh) | **50 ms** |
+| 10,000-event import peak memory (RSS) | [`run_memory_bench.sh`](benchmarks/memory/run_memory_bench.sh) | **20,492 KB** (~20.0 MB) |
 
 ---
 
