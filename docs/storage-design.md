@@ -8,6 +8,8 @@ Migrations are tracked in `schema_migrations (version, applied_at)` and applied 
 
 - **v1:** `projects`, `sessions`, `traces`, `spans`, `events`, plus indexes on `sessions(project_id, started_at)`, `traces(session_id, status)`, `spans(trace_id, parent_id)`, and `events(trace_id, session_id, timestamp)`.
 - **v2:** Adds `ingested_at` to `events` so ingestion time is stored separately from event time (`timestamp`).
+- **v3:** Adds `ended_at` to `sessions`, `traces`, and `spans`.
+- **v4:** Adds an `events(ingested_at DESC, timestamp DESC)` index for the merged live stream.
 
 ## Consistency & Durability
 

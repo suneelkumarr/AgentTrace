@@ -1,7 +1,7 @@
 import { ActionIcon, Alert, Button, Group, Paper, SegmentedControl, Skeleton, Stack, Table, Text, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { IconAlertTriangle, IconArrowRight, IconSearch, IconTimeline, IconX } from '@tabler/icons-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EmptyState, FilterChip, formatDateTime, IdText, PageHeader, PaginationControls, StatusBadge } from '../components/ui';
 import { fetchTraces } from '../services/api';
 import type { TraceSummary } from '../types/trace';
@@ -14,15 +14,17 @@ interface TracesPageProps {
   forcedStatus?: string;
   onClearSessionFilter: () => void;
   onSelectTrace: (traceId: string) => void;
+  liveVersion?: number;
 }
 
-export function TracesPage({ title, sessionFilter, forcedStatus, onClearSessionFilter, onSelectTrace }: TracesPageProps) {
+export function TracesPage({ title, sessionFilter, forcedStatus, onClearSessionFilter, onSelectTrace, liveVersion = 0 }: TracesPageProps) {
   const [search, setSearch] = useState('');
   const [debouncedSearch] = useDebouncedValue(search, 250);
   const [statusFilter, setStatusFilter] = useState(forcedStatus ?? 'all');
   const [page, setPage] = useState(0);
   const [traces, setTraces] = useState<TraceSummary[]>([]);
   const [loading, setLoading] = useState(false);
+  const hasLoadedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const effectiveStatus = forcedStatus ?? (statusFilter === 'all' ? undefined : statusFilter);
   const isErrorView = forcedStatus === 'error';
@@ -30,14 +32,14 @@ export function TracesPage({ title, sessionFilter, forcedStatus, onClearSessionF
   useEffect(() => { setPage(0); }, [debouncedSearch, sessionFilter, effectiveStatus]);
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    setLoading(!hasLoadedRef.current);
     setError(null);
     fetchTraces({ session_id: sessionFilter ?? undefined, status: effectiveStatus, q: debouncedSearch.trim() || undefined, limit: PAGE_SIZE, offset: page * PAGE_SIZE })
-      .then((rows) => { if (!cancelled) setTraces(rows); })
+      .then((rows) => { if (!cancelled) { setTraces(rows); hasLoadedRef.current = true; } })
       .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load traces'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [sessionFilter, effectiveStatus, debouncedSearch, page]);
+  }, [sessionFilter, effectiveStatus, debouncedSearch, page, liveVersion]);
 
   return (
     <Stack gap='lg'>

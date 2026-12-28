@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiClientError,
   deleteSession,
+  fetchEvents,
   fetchProjects,
   fetchSessionIntelligence,
   fetchSessions,
@@ -52,6 +53,25 @@ describe('api client', () => {
 
     const deleted = await deleteSession('s1');
     expect(deleted).toBe(2);
+  });
+
+  it('fetches merged live events with filters', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return new Response(
+          JSON.stringify({ events: [{ id: 'evt_1', event_type: 'command.executed', project_id: 'demo-web' }] }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const events = await fetchEvents({ project_id: 'demo-web', q: 'pytest', limit: 100 });
+
+    expect(urls).toEqual(['/v1/events?project_id=demo-web&q=pytest&limit=100']);
+    expect(events[0].event_type).toBe('command.executed');
   });
 
   it('throws ApiClientError with server code on non-ok response', async () => {

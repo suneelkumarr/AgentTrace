@@ -84,6 +84,14 @@ pub fn ensure_migrations(mut db: bsqlite.Database) -> () needs { std.sys.Fs } fa
             ()
         }?
     }
+    let rows_v4 = db.query("SELECT version FROM schema_migrations WHERE version = 4")?
+    if rows_v4.len() == 0 {
+        db.transaction { tx =>
+            tx.exec("CREATE INDEX IF NOT EXISTS idx_events_ingested_at ON events (ingested_at DESC, timestamp DESC)")?
+            tx.exec("INSERT INTO schema_migrations (version, applied_at) VALUES (4, '2026-12-28T00:00:00Z')")?
+            ()
+        }?
+    }
 }
 
 pub fn init_database(db_path: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {

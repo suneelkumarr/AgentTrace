@@ -138,6 +138,11 @@ check_status('POST /v1/events invalid UTF-8', status, 400, body)
 status, body = request('POST', '/v1/events', oversized, json_headers)
 check_status('POST /v1/events oversized', status, 413, body)
 check_trace_redacted('http_event_trace', ['http_event_secret'], ['blood test'])
+status, body = request('GET', '/v1/events?project_id=http-proj&q=http_event_1&limit=10')
+check_status('GET /v1/events merged stream', status, 200, body)
+check_contains('GET /v1/events merged stream', body, 'http_event_1')
+check_contains('GET /v1/events merged stream', body, '[REDACTED]')
+check_not_contains('GET /v1/events merged stream', body, 'http_event_secret')
 
 # Out-of-order session start is derived from event time, not insertion order.
 late = canonical_event('http_ooo_late', 'http_ooo_session', 'http_ooo_trace', event_type='tool.completed')

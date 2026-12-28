@@ -187,10 +187,14 @@ test "v1_and_v2_databases_upgrade_preserve_data_and_accept_new_events" {
         agenttrace_core.storage.init_database(v2_path)?
 
         let versions = p2_query_texts(v1_path, "SELECT CAST(version AS TEXT) FROM schema_migrations ORDER BY version")?
-        assert versions.len() == 3
+        assert versions.len() == 4
         assert versions[0] == "1"
         assert versions[1] == "2"
         assert versions[2] == "3"
+        assert versions[3] == "4"
+
+        let live_index = p2_query_texts(v1_path, "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_events_ingested_at'")?
+        assert live_index.len() == 1
 
         let event_schema = p2_query_texts(v1_path, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'events'")?
         assert event_schema[0].contains("ingested_at")

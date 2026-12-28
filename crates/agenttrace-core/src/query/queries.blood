@@ -217,6 +217,75 @@ pub fn list_traces(
     out
 }
 
+pub fn list_events(
+    db_path: str,
+    project_id: Option<str>,
+    session_id: Option<str>,
+    trace_id: Option<str>,
+    event_type: Option<str>,
+    query_text: Option<str>,
+    limit: u64,
+    offset: u64,
+) -> Vec<EventRecord> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+
+    let lim = clamp_limit(limit)
+    let off = offset.to_i64()
+    let sql = "SELECT id, schema_version, project_id, session_id, trace_id, span_id, parent_span_id, event_type, timestamp, ingested_at, attributes_json FROM events WHERE 1 = 1"
+    let params: Vec<bsqlite.OwnedVal> = []
+
+    if project_id is .Some(pid) {
+        sql.push(" AND project_id = ?")
+        params.push(bsqlite.OwnedVal.text(pid))
+    }
+    if session_id is .Some(sid) {
+        sql.push(" AND session_id = ?")
+        params.push(bsqlite.OwnedVal.text(sid))
+    }
+    if trace_id is .Some(tid) {
+        sql.push(" AND trace_id = ?")
+        params.push(bsqlite.OwnedVal.text(tid))
+    }
+    if event_type is .Some(kind) {
+        sql.push(" AND event_type = ?")
+        params.push(bsqlite.OwnedVal.text(kind))
+    }
+    if query_text is .Some(q) {
+        if !q.trim().is_empty() {
+            let pattern = escape_like(q.trim())
+            sql.push(" AND (id LIKE ? ESCAPE '\\' OR project_id LIKE ? ESCAPE '\\' OR session_id LIKE ? ESCAPE '\\' OR trace_id LIKE ? ESCAPE '\\' OR span_id LIKE ? ESCAPE '\\' OR event_type LIKE ? ESCAPE '\\' OR attributes_json LIKE ? ESCAPE '\\')")
+            for _i in 0..7 {
+                params.push(bsqlite.OwnedVal.text(pattern))
+            }
+        }
+    }
+
+    sql.push(" ORDER BY ingested_at DESC, timestamp DESC, id DESC LIMIT ? OFFSET ?")
+    params.push(bsqlite.OwnedVal.Int(lim))
+    params.push(bsqlite.OwnedVal.Int(off))
+
+    let rows = db.query_params(sql, params)?
+    let out: Vec<EventRecord> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        out.push(EventRecord {
+            id: cell_str(rows, i, 0),
+            schema_version: cell_str(rows, i, 1),
+            project_id: cell_str(rows, i, 2),
+            session_id: cell_str(rows, i, 3),
+            trace_id: cell_str(rows, i, 4),
+            span_id: cell_str(rows, i, 5),
+            parent_span_id: cell_opt_str(rows, i, 6),
+            event_type: cell_str(rows, i, 7),
+            timestamp: cell_str(rows, i, 8),
+            ingested_at: cell_str(rows, i, 9),
+            attributes_json: cell_str(rows, i, 10),
+        })
+    }
+    bsqlite.Database.close(move db)
+    out
+}
+
 pub fn get_trace_detail(db_path: str, trace_id: str) -> Option<TraceDetail> needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open(db_path)?
     errdefer { bsqlite.Database.close(move db) }

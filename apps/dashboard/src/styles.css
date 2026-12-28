@@ -147,6 +147,33 @@ button, input, select, textarea { transition: border-color 160ms ease, backgroun
 .page-shell .mantine-Text-root { overflow-wrap: break-word; }
 .shortcut-button .mantine-Button-inner,
 .shortcut-button .mantine-Button-label { min-width: 0; max-width: 100%; }
+.live-dot {
+  width: 8px; height: 8px; display: inline-block; border-radius: 999px; background: #2dd4bf;
+  box-shadow: 0 0 0 0 rgba(45, 212, 191, 0.45); animation: live-pulse 1.8s ease-out infinite;
+}
+@keyframes live-pulse {
+  70% { box-shadow: 0 0 0 8px rgba(45, 212, 191, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(45, 212, 191, 0); }
+}
+.live-filter-scroll { overflow-x: auto; padding-bottom: 2px; }
+.live-event { position: relative; overflow: hidden; }
+.live-event::before {
+  content: ''; position: absolute; inset: 0 auto 0 0; width: 3px;
+  background: var(--live-severity, var(--at-accent));
+}
+.live-event[data-severity='error'] { --live-severity: var(--at-danger); }
+.live-event[data-severity='warning'] { --live-severity: #fbbf24; }
+.live-event[data-severity='success'] { --live-severity: #2dd4bf; }
+.live-event-new {
+  border-color: rgba(34, 211, 238, 0.55);
+  animation: live-event-in 700ms ease both;
+}
+@keyframes live-event-in {
+  from { opacity: 0.35; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.attribute-chip { max-width: 100%; text-transform: none; }
+.attribute-chip .mantine-Badge-label { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 768px) {
   body { overflow-x: clip; }
   .page-shell { padding: 18px 14px 28px; }

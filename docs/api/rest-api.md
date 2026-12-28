@@ -2,12 +2,13 @@
 
 The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bound to `127.0.0.1` by default (`--host 0.0.0.0` is available explicitly for containers). Business logic, correlation, validation, redaction, and aggregation stay in the Blood core engine.
 
-## Endpoints (All 16 `v1` Routes)
+## Endpoints (All 17 `v1` Routes)
 
 | Method | Endpoint | Purpose |
 |---|---|---|
 | `GET` | `/v1/health` | Health and version check |
 | `POST` | `/v1/events` | Ingest single normalized event (validates & redacts before persistence) |
+| `GET` | `/v1/events` | List merged recent events across projects (`project_id`, `session_id`, `trace_id`, `event_type`, `q`, `limit`, `offset`), newest ingested first |
 | `POST` | `/v1/events/jsonl` | Ingest multi-line canonical JSONL events |
 | `POST` | `/v1/traces` | Ingest batch JSON trace lines (`BatchTracesRequest`) |
 | `POST` | `/v1/import/{provider}` | Import provider JSONL (`claude-code`, `codex`, `opencode`, `canonical`) |

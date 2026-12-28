@@ -102,6 +102,10 @@ Repeated commands and failure categories use bars plus exact counts. Duration va
 
 Privacy posture is presented as factual cards. Retention deletion is visually separated as a danger zone and confirmed before execution.
 
+### Live stream
+
+The Live view merges redacted events from every project into one newest-ingested-first stream. It polls every two seconds, can be paused, highlights newly arrived events without moving focus, and keeps project, category, and text filters visible. Status is communicated with text and icons as well as color, and every row can drill into its trace waterfall.
+
 ## Review process
 
 For dashboard changes:

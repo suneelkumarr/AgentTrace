@@ -1,5 +1,7 @@
 import type {
   DeleteSessionResponse,
+  EventRecord,
+  EventsListResponse,
   HealthResponse,
   OverviewMetrics,
   ProjectSummary,
@@ -80,6 +82,28 @@ export async function fetchTraces(params?: {
   const suffix = query.toString() ? `?${query.toString()}` : '';
   const data = await requestJson<TracesListResponse>(`/v1/traces${suffix}`);
   return data.traces;
+}
+
+export async function fetchEvents(params?: {
+  project_id?: string;
+  session_id?: string;
+  trace_id?: string;
+  event_type?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<EventRecord[]> {
+  const query = new URLSearchParams();
+  if (params?.project_id) query.set('project_id', params.project_id);
+  if (params?.session_id) query.set('session_id', params.session_id);
+  if (params?.trace_id) query.set('trace_id', params.trace_id);
+  if (params?.event_type) query.set('event_type', params.event_type);
+  if (params?.q) query.set('q', params.q);
+  if (params?.limit !== undefined) query.set('limit', String(params.limit));
+  if (params?.offset !== undefined) query.set('offset', String(params.offset));
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  const data = await requestJson<EventsListResponse>(`/v1/events${suffix}`);
+  return data.events;
 }
 
 export function fetchTraceDetail(traceId: string): Promise<TraceDetail> {

@@ -1,32 +1,33 @@
 import { ActionIcon, Alert, Badge, Button, Group, Paper, Skeleton, Stack, Table, Text, TextInput, ThemeIcon } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { IconAlertTriangle, IconArrowRight, IconDatabase, IconFolder, IconSearch, IconX } from '@tabler/icons-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EmptyState, IdText, PageHeader, PaginationControls } from '../components/ui';
 import { fetchProjects } from '../services/api';
 import type { ProjectSummary } from '../types/trace';
 
 const PAGE_SIZE = 20;
 
-export function ProjectsPage({ onSelectProject }: { onSelectProject: (projectId: string) => void }) {
+export function ProjectsPage({ onSelectProject, liveVersion = 0 }: { onSelectProject: (projectId: string) => void; liveVersion?: number }) {
   const [search, setSearch] = useState('');
   const [debouncedSearch] = useDebouncedValue(search, 250);
   const [page, setPage] = useState(0);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(false);
+  const hasLoadedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => { setPage(0); }, [debouncedSearch]);
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    setLoading(!hasLoadedRef.current);
     setError(null);
     fetchProjects({ q: debouncedSearch.trim() || undefined, limit: PAGE_SIZE, offset: page * PAGE_SIZE })
-      .then((rows) => { if (!cancelled) setProjects(rows); })
+      .then((rows) => { if (!cancelled) { setProjects(rows); hasLoadedRef.current = true; } })
       .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load projects'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [debouncedSearch, page]);
+  }, [debouncedSearch, page, liveVersion]);
 
   return (
     <Stack gap='lg'>

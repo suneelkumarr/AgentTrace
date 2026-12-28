@@ -41,6 +41,11 @@ pub struct ProjectsListResponse {
     pub projects: Vec<agenttrace_core.query.ProjectSummary>
 }
 
+@derive(std.Json)
+pub struct EventsListResponse {
+    pub events: Vec<agenttrace_core.query.EventRecord>
+}
+
 @derive(std.Json, Copy)
 pub struct DeleteSessionResponse {
     pub deleted_events: i64
@@ -137,6 +142,7 @@ pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, st
         b.add(http.Method.Get, "/v1/sessions/{id}", 14)?
         b.add(http.Method.Get, "/v1/export/{id}", 15)?
         b.add(http.Method.Delete, "/v1/sessions/{id}", 16)?
+        b.add(http.Method.Get, "/v1/events", 17)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -384,6 +390,22 @@ pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, st
                     err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
                 }
                 http.Response.json(200, DeleteSessionResponse { deleted_events: deleted })
+            }
+            17 => {
+                let q = parse_query_params(req.query())
+                let events = agenttrace_core.query.list_events(
+                    db_path,
+                    q.get_cloned("project_id"),
+                    q.get_cloned("session_id"),
+                    q.get_cloned("trace_id"),
+                    q.get_cloned("event_type"),
+                    q.get_cloned("q"),
+                    parse_u64_or(q, "limit", 100),
+                    parse_u64_or(q, "offset", 0),
+                ) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                http.Response.json(200, EventsListResponse { events: move events })
             }
             _ => http.Response.status_json(404)
         }

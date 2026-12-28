@@ -6,7 +6,7 @@
 
 AgentTrace captures, correlates, redacts, and replays coding-agent execution locally using a high-performance **Blood** core engine, **SQLite** storage, and a **React + TypeScript + Mantine UI** dashboard.
 
-New here? Start with the [seeded demo](examples/demo/README.md) to see populated projects, sessions, traces, errors, and intelligence data without importing a real transcript. Developers should then read the [Developer Guide](docs/developer-guide.md).
+New here? Start with the [seeded demo](examples/demo/README.md) to see populated projects, sessions, traces, errors, and intelligence data without importing a real transcript, or run the [live integration demo](examples/live-demo/README.md) to watch multiple services merge into the dashboard's Live stream in real time. Developers should then read the [Developer Guide](docs/developer-guide.md).
 
 ## Dashboard Preview
 
@@ -153,7 +153,7 @@ See [Integrations Guide](docs/integrations/README.md).
 
 ## Roadmap & Contributing
 
-- [Developer Guide](docs/developer-guide.md) · [Design System](docs/design-system.md) · [Seeded Demo](examples/demo/README.md) · [Architecture Overview](docs/architecture/overview.md)
+- [Developer Guide](docs/developer-guide.md) · [Design System](docs/design-system.md) · [Seeded Demo](examples/demo/README.md) · [Live Integration Demo](examples/live-demo/README.md) · [Architecture Overview](docs/architecture/overview.md)
 - [Roadmap](ROADMAP.md) · [8-Week Engineering & SDLC Roadmap](docs/development/AGENTTRACE_8_WEEK_ROADMAP.md) · [8-Week Implementation Plan](docs/architecture/implementation-plan.md)
 - [Contributing Guide](CONTRIBUTING.md) · [Engineering Constitution](AGENTS.md) · [Security Policy](SECURITY.md)
 - **License:** [Apache-2.0](LICENSE)

@@ -1,0 +1,40 @@
+namespace agenttrace_core
+
+test "list_events_merges_projects_newest_first_and_filters" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_live_events")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "live.db")
+        let events: Vec<agenttrace_core.parser.AgentEvent> = [
+            agenttrace_core.parser.parse_event("""
+                {"event_id":"live_old","project_id":"project-a","session_id":"s_a","trace_id":"t_a","span_id":"sp_a","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-28T10:00:00Z","attributes":{"command":"npm test","service":"web"}}
+                """)?,
+            agenttrace_core.parser.parse_event("""
+                {"event_id":"live_mid","project_id":"project-a","session_id":"s_a","trace_id":"t_a","span_id":"sp_llm","parent_span_id":"sp_a","event_type":"llm.response","timestamp":"2026-12-28T10:01:00Z","attributes":{"model":"demo-model","service":"web"}}
+                """)?,
+            agenttrace_core.parser.parse_event("""
+                {"event_id":"live_new","project_id":"project-b","session_id":"s_b","trace_id":"t_b","span_id":"sp_b","parent_span_id":null,"event_type":"exception.raised","timestamp":"2026-12-28T10:02:00Z","attributes":{"error_message":"payment worker failed","service":"payments"}}
+                """)?,
+        ]
+        let inserted = agenttrace_core.storage.persist_events(db_path, events)?
+        assert inserted == 3
+
+        let merged = agenttrace_core.query.list_events(db_path, .None, .None, .None, .None, .None, 100, 0)?
+        assert merged.len() == 3
+        assert merged[0].id == "live_new"
+        assert merged[1].id == "live_mid"
+        assert merged[2].id == "live_old"
+
+        let project_a = agenttrace_core.query.list_events(db_path, .Some("project-a"), .None, .None, .None, .Some("npm test"), 100, 0)?
+        assert project_a.len() == 1
+        assert project_a[0].id == "live_old"
+
+        let errors = agenttrace_core.query.list_events(db_path, .None, .None, .None, .Some("exception.raised"), .None, 100, 0)?
+        assert errors.len() == 1
+        assert errors[0].project_id == "project-b"
+
+        let page = agenttrace_core.query.list_events(db_path, .None, .None, .None, .None, .None, 1, 1)?
+        assert page.len() == 1
+        assert page[0].id == "live_mid"
+    }
+}

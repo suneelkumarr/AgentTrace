@@ -10,6 +10,7 @@ const TracesPage = lazy(() => import('./pages/TracesPage').then((module) => ({ d
 const TraceDetailPage = lazy(() => import('./pages/TraceDetailPage').then((module) => ({ default: module.TraceDetailPage })));
 const IntelligencePage = lazy(() => import('./pages/IntelligencePage').then((module) => ({ default: module.IntelligencePage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
+const LivePage = lazy(() => import('./pages/LivePage').then((module) => ({ default: module.LivePage })));
 
 function PageLoading() {
   return (
@@ -47,7 +48,7 @@ export function App() {
     >
       <Suspense fallback={<PageLoading />}>
         {selectedTraceId ? (
-          <TraceDetailPage traceId={selectedTraceId} onBack={() => setSelectedTraceId(null)} />
+          <TraceDetailPage liveVersion={metrics?.total_events ?? 0} traceId={selectedTraceId} onBack={() => setSelectedTraceId(null)} />
         ) : activeTab === 'overview' ? (
           <OverviewPage
             metrics={metrics}
@@ -60,22 +61,24 @@ export function App() {
             onNavigate={handleSelectTab}
             onRefresh={refreshOverview}
           />
+        ) : activeTab === 'live' ? (
+          <LivePage onSelectTrace={setSelectedTraceId} />
         ) : activeTab === 'projects' ? (
-          <ProjectsPage onSelectProject={(pid) => { setProjectFilter(pid); setActiveTab('sessions'); }} />
+          <ProjectsPage liveVersion={metrics?.total_events ?? 0} onSelectProject={(pid) => { setProjectFilter(pid); setActiveTab('sessions'); }} />
         ) : activeTab === 'sessions' ? (
-          <SessionsPage
+          <SessionsPage liveVersion={metrics?.total_events ?? 0}
             projectFilter={projectFilter}
             onClearProjectFilter={() => setProjectFilter(null)}
             onSelectSession={(sid) => { setSessionFilter(sid); setActiveTab('traces'); }}
           />
         ) : activeTab === 'errors' ? (
-          <TracesPage title='Error Traces' sessionFilter={null} forcedStatus='error' onClearSessionFilter={() => setSessionFilter(null)} onSelectTrace={setSelectedTraceId} />
+          <TracesPage liveVersion={metrics?.total_events ?? 0} title='Error Traces' sessionFilter={null} forcedStatus='error' onClearSessionFilter={() => setSessionFilter(null)} onSelectTrace={setSelectedTraceId} />
         ) : activeTab === 'intelligence' ? (
           <IntelligencePage />
         ) : activeTab === 'settings' ? (
           <SettingsPage health={health} onSessionDeleted={() => { void refreshOverview(); }} />
         ) : (
-          <TracesPage title='Traces' sessionFilter={sessionFilter} onClearSessionFilter={() => setSessionFilter(null)} onSelectTrace={setSelectedTraceId} />
+          <TracesPage liveVersion={metrics?.total_events ?? 0} title='Traces' sessionFilter={sessionFilter} onClearSessionFilter={() => setSessionFilter(null)} onSelectTrace={setSelectedTraceId} />
         )}
       </Suspense>
     </DashboardLayout>

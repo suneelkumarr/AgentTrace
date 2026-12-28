@@ -8,9 +8,9 @@ import { fetchTraceDetail, getExportTraceUrl } from '../services/api';
 import { buildSpanTreeRows } from '../services/spanTree';
 import type { TraceDetail } from '../types/trace';
 
-interface TraceDetailPageProps { traceId: string; onBack: () => void; }
+interface TraceDetailPageProps { traceId: string; onBack: () => void; liveVersion?: number; }
 
-export function TraceDetailPage({ traceId, onBack }: TraceDetailPageProps) {
+export function TraceDetailPage({ traceId, onBack, liveVersion = 0 }: TraceDetailPageProps) {
   const [detail, setDetail] = useState<TraceDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +30,7 @@ export function TraceDetailPage({ traceId, onBack }: TraceDetailPageProps) {
       .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load trace details'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [traceId, refreshKey]);
+  }, [traceId, refreshKey, liveVersion]);
 
   const rows = useMemo(() => detail ? buildSpanTreeRows(detail.spans, detail.events) : [], [detail]);
   const selectedRow = useMemo(() => rows.find((row) => row.span.id === selectedSpanId) ?? null, [rows, selectedSpanId]);

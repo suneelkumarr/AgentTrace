@@ -8,7 +8,7 @@ import {
 import type { ComponentType, ReactNode } from 'react';
 import type { HealthResponse, OverviewMetrics } from '../types/trace';
 
-export type NavTab = 'overview' | 'projects' | 'sessions' | 'traces' | 'errors' | 'intelligence' | 'settings';
+export type NavTab = 'overview' | 'live' | 'projects' | 'sessions' | 'traces' | 'errors' | 'intelligence' | 'settings';
 
 interface DashboardLayoutProps {
   activeTab: NavTab;
@@ -28,7 +28,7 @@ interface NavItem {
 }
 
 const contextLabels: Record<NavTab, string> = {
-  overview: 'Overview', projects: 'Projects', sessions: 'Sessions', traces: 'Traces',
+  overview: 'Overview', live: 'Live stream', projects: 'Projects', sessions: 'Sessions', traces: 'Traces',
   errors: 'Error traces', intelligence: 'Session intelligence', settings: 'Settings and retention',
 };
 
@@ -39,6 +39,7 @@ export function DashboardLayout({ activeTab, selectedTraceId, metrics, onSelectT
       label: 'Observe',
       items: [
         { tab: 'overview', label: 'Overview', icon: IconLayoutDashboard },
+        { tab: 'live', label: 'Live', icon: IconActivity, count: metrics?.total_events },
         { tab: 'projects', label: 'Projects', icon: IconFolder, count: metrics?.total_projects },
         { tab: 'sessions', label: 'Sessions', icon: IconListDetails, count: metrics?.total_sessions },
       ],

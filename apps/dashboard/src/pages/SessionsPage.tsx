@@ -1,7 +1,7 @@
 import { ActionIcon, Alert, Badge, Button, Group, Paper, Skeleton, Stack, Table, Text, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { IconAlertTriangle, IconArrowRight, IconHistory, IconSearch, IconX } from '@tabler/icons-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EmptyState, FilterChip, formatDateTime, IdText, PageHeader, PaginationControls, StatusBadge } from '../components/ui';
 import { fetchSessions } from '../services/api';
 import type { SessionSummary } from '../types/trace';
@@ -12,27 +12,29 @@ interface SessionsPageProps {
   projectFilter: string | null;
   onClearProjectFilter: () => void;
   onSelectSession: (sessionId: string) => void;
+  liveVersion?: number;
 }
 
-export function SessionsPage({ projectFilter, onClearProjectFilter, onSelectSession }: SessionsPageProps) {
+export function SessionsPage({ projectFilter, onClearProjectFilter, onSelectSession, liveVersion = 0 }: SessionsPageProps) {
   const [search, setSearch] = useState('');
   const [debouncedSearch] = useDebouncedValue(search, 250);
   const [page, setPage] = useState(0);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [loading, setLoading] = useState(false);
+  const hasLoadedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => { setPage(0); }, [debouncedSearch, projectFilter]);
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    setLoading(!hasLoadedRef.current);
     setError(null);
     fetchSessions({ project_id: projectFilter ?? undefined, q: debouncedSearch.trim() || undefined, limit: PAGE_SIZE, offset: page * PAGE_SIZE })
-      .then((rows) => { if (!cancelled) setSessions(rows); })
+      .then((rows) => { if (!cancelled) { setSessions(rows); hasLoadedRef.current = true; } })
       .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load sessions'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [projectFilter, debouncedSearch, page]);
+  }, [projectFilter, debouncedSearch, page, liveVersion]);
 
   return (
     <Stack gap='lg'>

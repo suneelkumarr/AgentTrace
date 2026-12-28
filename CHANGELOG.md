@@ -10,6 +10,8 @@ All notable changes to AgentTrace will be documented in this file.
 - Recorded clean-clone scale results from commit `8967fe0`: 8,737 events/sec at 100,000 events, 7,665 events/sec at 1,000,000 events, and 4,147 events/sec for sequential HTTP JSONL ingestion under the documented synthetic workload.
 - Redesigned the dashboard with a restrained production design system, grouped navigation with live counts, richer overview and investigation views, accessible focus and reduced-motion support, responsive mobile layout, and safer session-deletion confirmation.
 - Hardened dashboard accessibility with a skip link, correct heading order, live result and refresh feedback, labelled visualizations and tables, larger targets, and keyboard navigation for the span waterfall; lazy-loaded non-overview views and documented the design system.
+- Added a live merged log and trace stream backed by `GET /v1/events`, with two-second polling, pause/resume, project/category/search filters, new-event highlighting, trace drill-down, and background refresh for overview, project, session, trace, and trace-detail views.
+- Added a complete live integration demo with multi-service Python and Node producers, integration snippets for SDK, HTTP, and JSONL ingestion, and guidance for IDs, attributes, redaction, and fail-open emission.
 
 ## [0.1.0] — 2026-12-28
 

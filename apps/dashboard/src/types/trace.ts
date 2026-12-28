@@ -124,6 +124,10 @@ export interface TracesListResponse {
   traces: TraceSummary[];
 }
 
+export interface EventsListResponse {
+  events: EventRecord[];
+}
+
 export interface CostEstimate {
   model: string;
   effective_date: string;
