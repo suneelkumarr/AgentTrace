@@ -32,10 +32,15 @@ jobs:
       - name: Check, Lint, Test, and Build
         working-directory: crates/agenttrace-core
         run: |
+          blood pkg fetch
           blood check
           blood lint
           blood test
           blood build agenttrace_core.main --release -o /tmp/agenttrace-core
+      - name: HTTP ingestion boundary tests
+        env:
+          AGENTTRACE_CORE_BIN: /tmp/agenttrace-core
+        run: bash scripts/test-http-boundary.sh
 
   dashboard:
     name: Web Dashboard

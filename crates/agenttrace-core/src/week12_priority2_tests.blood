@@ -1,0 +1,281 @@
+namespace agenttrace_core
+
+fn p2_query_texts(db_path: str, sql: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+    let rows = db.query(sql)?
+    let out: Vec<str> = []
+    for i in 0..rows.len() {
+        if rows.cell(i, 0) is .Some(v) {
+            out.push(v.as_str() ?? "")
+        } else {
+            out.push("")
+        }
+    }
+    bsqlite.Database.close(move db)
+    out
+}
+
+fn p2_create_legacy_v1(db_path: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+    db.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")?
+    db.exec("CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL)")?
+    db.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, started_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active')")?
+    db.exec("CREATE TABLE traces (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ok', started_at TEXT NOT NULL)")?
+    db.exec("CREATE TABLE spans (id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, parent_id TEXT, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ok', started_at TEXT NOT NULL)")?
+    db.exec("CREATE TABLE events (id TEXT PRIMARY KEY, schema_version TEXT NOT NULL DEFAULT '1.0', project_id TEXT NOT NULL, session_id TEXT NOT NULL, trace_id TEXT NOT NULL, span_id TEXT NOT NULL, parent_span_id TEXT, event_type TEXT NOT NULL, timestamp TEXT NOT NULL, attributes_json TEXT NOT NULL DEFAULT '{}')")?
+    db.exec("INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-12-27T00:00:00Z')")?
+    db.exec("INSERT INTO projects (id, name) VALUES ('proj_target', 'proj_target'), ('proj_keep', 'proj_keep')")?
+    db.exec("INSERT INTO sessions (id, project_id, started_at, status) VALUES ('s_target', 'proj_target', '2026-12-27T09:00:00Z', 'completed'), ('s_keep', 'proj_keep', '2026-12-27T09:10:00Z', 'active')")?
+    db.exec("INSERT INTO traces (id, session_id, status, started_at) VALUES ('t_target', 's_target', 'ok', '2026-12-27T09:00:00Z'), ('t_keep', 's_keep', 'ok', '2026-12-27T09:10:00Z')")?
+    db.exec("INSERT INTO spans (id, trace_id, parent_id, name, status, started_at) VALUES ('sp_target', 't_target', NULL, 'session.started', 'ok', '2026-12-27T09:00:00Z'), ('sp_keep', 't_keep', NULL, 'session.started', 'ok', '2026-12-27T09:10:00Z')")?
+    db.exec("INSERT INTO events (id, schema_version, project_id, session_id, trace_id, span_id, parent_span_id, event_type, timestamp, attributes_json) VALUES ('ev_target', '1.0', 'proj_target', 's_target', 't_target', 'sp_target', NULL, 'session.started', '2026-12-27T09:00:00Z', '{}'), ('ev_keep', '1.0', 'proj_keep', 's_keep', 't_keep', 'sp_keep', NULL, 'session.started', '2026-12-27T09:10:00Z', '{}')")?
+    bsqlite.Database.close(move db)
+}
+
+fn p2_create_legacy_v2(db_path: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    p2_create_legacy_v1(db_path)?
+    let db = bsqlite.Database.open_rw(db_path)?
+    errdefer { bsqlite.Database.close(move db) }
+    db.exec("ALTER TABLE events ADD COLUMN ingested_at TEXT NOT NULL DEFAULT ''")?
+    db.exec("UPDATE events SET ingested_at = '2026-12-27T09:00:05Z' WHERE id = 'ev_target'")?
+    db.exec("INSERT INTO schema_migrations (version, applied_at) VALUES (2, '2026-12-28T00:00:00Z')")?
+    bsqlite.Database.close(move db)
+}
+
+test "redaction_covers_nested_payloads_prompts_tool_data_headers_and_command_arguments" {
+    let attrs: Map<str, str> = Map.new()
+    attrs.insert("nested_payload", "{\"user\":{\"apiKey\":\"key_123\",\"accessToken\":\"tok_123\"},\"headers\":{\"X-Api-Key\":\"key_456\",\"Set-Cookie\":\"session=abc\"}}")
+    attrs.insert("prompt", "Use client_secret=prompt_secret and access_token=prompt_token")
+    attrs.insert("shell_assignment", "AWS_SECRET_ACCESS_KEY=aws_secret OPENAI_API_KEY=openai_key")
+    attrs.insert("tool_input", "{\"command\":\"deploy --token tool_token --password tool_password\"}")
+    attrs.insert("tool_output", "{\"headers\":{\"Authorization\":\"Basic dXNlcjpwYXNz\",\"Cookie\":\"session=tool_cookie\"}}")
+    attrs.insert("headers", "X-Api-Key: header_key\nCookie: session=header_cookie")
+    attrs.insert("command", "curl -H Authorization:Bearer_command_token https://user:command_password@example.test/path")
+    attrs.insert("command_args", "deploy --api-key arg_key --client-secret arg_secret")
+    attrs.insert("signed_value", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature")
+    attrs.insert("passwd", "hunter2")
+    attrs.insert("clientSecret", "secret_value")
+    attrs.insert("safe_prompt", "Explain token bucket rate limiting and cookie recipes")
+    attrs.insert("safe_nested", "{\"token_count\":3,\"author\":\"Ada\",\"status\":\"ok\"}")
+    attrs.insert("safe_command", "deploy --token-count 3 --region eu")
+    attrs.insert("safe_url", "https://example.test/users/@ada")
+
+    let ev = agenttrace_core.parser.AgentEvent {
+        schema_version: .Some("1.0"),
+        event_id: "red_p2",
+        project_id: "p1",
+        session_id: "s_red_p2",
+        trace_id: "t_red_p2",
+        span_id: "sp_red_p2",
+        parent_span_id: .None,
+        event_type: "command.executed",
+        timestamp: "2026-12-28T10:00:00Z",
+        attributes: .Some(move attrs),
+    }
+    let norm = agenttrace_core.normalization.normalize_and_redact(ev)?
+    if norm.attributes is .Some(redacted) {
+        assert redacted.get_cloned("nested_payload") == .Some("[REDACTED]")
+        assert redacted.get_cloned("prompt") == .Some("[REDACTED]")
+        assert redacted.get_cloned("shell_assignment") == .Some("[REDACTED]")
+        assert redacted.get_cloned("tool_input") == .Some("[REDACTED]")
+        assert redacted.get_cloned("tool_output") == .Some("[REDACTED]")
+        assert redacted.get_cloned("headers") == .Some("[REDACTED]")
+        assert redacted.get_cloned("command") == .Some("[REDACTED]")
+        assert redacted.get_cloned("command_args") == .Some("[REDACTED]")
+        assert redacted.get_cloned("signed_value") == .Some("[REDACTED]")
+        assert redacted.get_cloned("passwd") == .Some("[REDACTED]")
+        assert redacted.get_cloned("clientSecret") == .Some("[REDACTED]")
+        assert redacted.get_cloned("safe_prompt") == .Some("Explain token bucket rate limiting and cookie recipes")
+        assert redacted.get_cloned("safe_nested") == .Some("{\"token_count\":3,\"author\":\"Ada\",\"status\":\"ok\"}")
+        assert redacted.get_cloned("safe_command") == .Some("deploy --token-count 3 --region eu")
+        assert redacted.get_cloned("safe_url") == .Some("https://example.test/users/@ada")
+    } else {
+        assert false
+    }
+}
+
+test "redacted_attributes_are_what_gets_persisted_for_canonical_and_provider_imports" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p2_redact_persist")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "redact.db")
+
+        let attrs: Map<str, str> = Map.new()
+        attrs.insert("command", "deploy --token canonical_secret")
+        attrs.insert("prompt", "the password is canonical_password")
+        attrs.insert("safe_cmd", "blood test")
+        let ev = agenttrace_core.parser.AgentEvent {
+            schema_version: .Some("1.0"),
+            event_id: "red_persist_1",
+            project_id: "p1",
+            session_id: "s_red_persist",
+            trace_id: "t_red_persist",
+            span_id: "sp_red_persist",
+            parent_span_id: .None,
+            event_type: "command.executed",
+            timestamp: "2026-12-28T10:00:00Z",
+            attributes: .Some(move attrs),
+        }
+        let norm = agenttrace_core.normalization.normalize_and_redact(ev)?
+        assert agenttrace_core.storage.persist_events(db_path, [move norm])? == 1
+        let detail = agenttrace_core.query.get_trace_detail(db_path, "t_red_persist")?
+        if detail is .Some(d) {
+            assert d.events[0].attributes_json.contains("[REDACTED]")
+            assert d.events[0].attributes_json.contains("blood test")
+            assert !d.events[0].attributes_json.contains("canonical_secret")
+            assert !d.events[0].attributes_json.contains("canonical_password")
+        } else {
+            assert false
+        }
+
+        let cc_events = agenttrace_core.ingestion.claude_code.import_jsonl("""
+            {"sessionId":"cc_red","uuid":"m1","parentUuid":null,"type":"tool_use","timestamp":"2026-12-28T11:00:00Z","projectId":"billing-app","toolName":"Bash","command":"deploy --token cc_secret","apiKey":"sk-cc-secret"}
+            """, 10)?
+        assert agenttrace_core.storage.persist_events(db_path, cc_events)? == 1
+        let cc_detail = agenttrace_core.query.get_trace_detail(db_path, "claude-code:billing-app:cc_red")?
+        if cc_detail is .Some(d) {
+            assert d.events[0].attributes_json.contains("[REDACTED]")
+            assert !d.events[0].attributes_json.contains("cc_secret")
+            assert !d.events[0].attributes_json.contains("sk-cc-secret")
+        } else {
+            assert false
+        }
+
+        let cx_events = agenttrace_core.ingestion.codex.import_jsonl("""
+            {"id":"m1","session_id":"cx_red","parent_id":null,"type":"exec_command","timestamp":"2026-12-28T11:10:00Z","project_id":"billing-app","command":"deploy --password cx_password","exit_code":1,"token":"ghp_cx_secret"}
+            """, 10)?
+        assert agenttrace_core.storage.persist_events(db_path, cx_events)? == 1
+        let cx_detail = agenttrace_core.query.get_trace_detail(db_path, "codex:billing-app:cx_red")?
+        if cx_detail is .Some(d) {
+            assert d.events[0].attributes_json.contains("[REDACTED]")
+            assert !d.events[0].attributes_json.contains("cx_password")
+            assert !d.events[0].attributes_json.contains("ghp_cx_secret")
+        } else {
+            assert false
+        }
+
+        let oc_events = agenttrace_core.ingestion.opencode.import_jsonl("""
+            {"part_id":"m1","session_id":"oc_red","parent_id":null,"kind":"tool","created_at":"2026-12-28T11:20:00Z","project_id":"billing-app","tool":"bash","status":"error","command":"curl -H Cookie:session=oc_cookie http://localhost","secret":"oc_secret_value"}
+            """, 10)?
+        assert agenttrace_core.storage.persist_events(db_path, oc_events)? == 1
+        let oc_detail = agenttrace_core.query.get_trace_detail(db_path, "opencode:billing-app:oc_red")?
+        if oc_detail is .Some(d) {
+            assert d.events[0].attributes_json.contains("[REDACTED]")
+            assert !d.events[0].attributes_json.contains("oc_cookie")
+            assert !d.events[0].attributes_json.contains("oc_secret_value")
+        } else {
+            assert false
+        }
+    }
+}
+
+test "v1_and_v2_databases_upgrade_preserve_data_and_accept_new_events" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p2_migrations")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let v1_path = std.path.join(tmp.path(), "legacy_v1.db")
+        let v2_path = std.path.join(tmp.path(), "legacy_v2.db")
+
+        p2_create_legacy_v1(v1_path)?
+        p2_create_legacy_v2(v2_path)?
+
+        agenttrace_core.storage.init_database(v1_path)?
+        agenttrace_core.storage.init_database(v1_path)?
+        agenttrace_core.storage.init_database(v2_path)?
+        agenttrace_core.storage.init_database(v2_path)?
+
+        let versions = p2_query_texts(v1_path, "SELECT CAST(version AS TEXT) FROM schema_migrations ORDER BY version")?
+        assert versions.len() == 3
+        assert versions[0] == "1"
+        assert versions[1] == "2"
+        assert versions[2] == "3"
+
+        let event_schema = p2_query_texts(v1_path, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'events'")?
+        assert event_schema[0].contains("ingested_at")
+        let session_schema = p2_query_texts(v1_path, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'")?
+        assert session_schema[0].contains("ended_at")
+        let trace_schema = p2_query_texts(v1_path, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'traces'")?
+        assert trace_schema[0].contains("ended_at")
+        let span_schema = p2_query_texts(v1_path, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'spans'")?
+        assert span_schema[0].contains("ended_at")
+
+        let v1_detail = agenttrace_core.query.get_trace_detail(v1_path, "t_target")?
+        if v1_detail is .Some(d) {
+            assert d.events.len() == 1
+            assert d.events[0].ingested_at.is_empty()
+        } else {
+            assert false
+        }
+
+        let v2_detail = agenttrace_core.query.get_trace_detail(v2_path, "t_target")?
+        if v2_detail is .Some(d) {
+            assert d.events.len() == 1
+            assert d.events[0].ingested_at == "2026-12-27T09:00:05Z"
+        } else {
+            assert false
+        }
+
+        let new_event = agenttrace_core.parser.parse_event("""
+            {"event_id":"ev_new","project_id":"proj_new","session_id":"s_new","trace_id":"t_new","span_id":"sp_new","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-28T10:00:00Z"}
+            """)?
+        let normalized = agenttrace_core.normalization.normalize_and_redact(new_event)?
+        assert agenttrace_core.storage.persist_events(v1_path, [move normalized])? == 1
+        assert agenttrace_core.query.get_trace_detail(v1_path, "t_new")? is .Some(_)
+        assert agenttrace_core.analytics.get_overview_metrics(v1_path)?.total_events == 3
+    }
+}
+
+test "backup_restore_and_retention_delete_only_target_session" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p2_backup")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "legacy_v1.db")
+        let backup_path = std.path.join(tmp.path(), "backup.db")
+        let restored_path = std.path.join(tmp.path(), "restored.db")
+
+        p2_create_legacy_v1(db_path)?
+        agenttrace_core.storage.init_database(db_path)?
+
+        let backup_bytes = std.sys.Fs.read(db_path)?
+        std.sys.Fs.write(backup_path, backup_bytes)?
+        let backup_copy = std.sys.Fs.read(backup_path)?
+        std.sys.Fs.write(restored_path, backup_copy)?
+        agenttrace_core.storage.init_database(restored_path)?
+        assert agenttrace_core.query.get_trace_detail(restored_path, "t_target")? is .Some(_)
+        assert agenttrace_core.query.get_trace_detail(restored_path, "t_keep")? is .Some(_)
+
+        assert agenttrace_core.storage.delete_session(db_path, "s_target")? == 1
+        assert agenttrace_core.query.get_trace_detail(db_path, "t_target")? is .None
+        assert agenttrace_core.query.get_trace_detail(db_path, "t_keep")? is .Some(_)
+
+        let sessions = p2_query_texts(db_path, "SELECT id FROM sessions ORDER BY id")?
+        assert sessions.len() == 1
+        assert sessions[0] == "s_keep"
+        let traces = p2_query_texts(db_path, "SELECT id FROM traces ORDER BY id")?
+        assert traces.len() == 1
+        assert traces[0] == "t_keep"
+        let spans = p2_query_texts(db_path, "SELECT id FROM spans ORDER BY id")?
+        assert spans.len() == 1
+        assert spans[0] == "sp_keep"
+        let events = p2_query_texts(db_path, "SELECT id FROM events ORDER BY id")?
+        assert events.len() == 1
+        assert events[0] == "ev_keep"
+        let projects = p2_query_texts(db_path, "SELECT id FROM projects ORDER BY id")?
+        assert projects.len() == 2
+
+        assert agenttrace_core.storage.delete_session(db_path, "s_missing")? == 0
+        assert agenttrace_core.query.get_trace_detail(db_path, "t_keep")? is .Some(_)
+
+        let restored_bytes = std.sys.Fs.read(backup_path)?
+        std.sys.Fs.write(db_path, restored_bytes)?
+        agenttrace_core.storage.init_database(db_path)?
+        assert agenttrace_core.query.get_trace_detail(db_path, "t_target")? is .Some(_)
+        assert agenttrace_core.query.get_trace_detail(db_path, "t_keep")? is .Some(_)
+
+        assert agenttrace_core.storage.delete_session(db_path, "s_keep")? == 1
+        assert agenttrace_core.query.get_trace_detail(db_path, "t_keep")? is .None
+        assert agenttrace_core.query.get_trace_detail(db_path, "t_target")? is .Some(_)
+    }
+}

@@ -39,7 +39,7 @@ test "sanitized_multi_turn_provider_transcripts" {
         let cc_events = agenttrace_core.ingestion.claude_code.import_jsonl(cc_transcript, 100)?
         assert agenttrace_core.storage.persist_events(db_path, cc_events)? == 5
 
-        let detail = agenttrace_core.query.get_trace_detail(db_path, "claude-code:real_cc_1")?
+        let detail = agenttrace_core.query.get_trace_detail(db_path, "claude-code:billing-app:real_cc_1")?
         if detail is .Some(d) {
             assert d.trace.status == "error"
             assert d.events.len() == 5

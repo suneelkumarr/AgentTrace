@@ -1,11 +1,15 @@
 import type {
+  DeleteSessionResponse,
   HealthResponse,
   OverviewMetrics,
   ProjectSummary,
+  ProjectsListResponse,
   SessionIntelligence,
   SessionSummary,
+  SessionsListResponse,
   TraceDetail,
   TraceSummary,
+  TracesListResponse,
 } from '../types/trace';
 
 export class ApiClientError extends Error {
@@ -56,7 +60,7 @@ export async function fetchSessions(params?: {
   if (params?.limit !== undefined) query.set('limit', String(params.limit));
   if (params?.offset !== undefined) query.set('offset', String(params.offset));
   const suffix = query.toString() ? `?${query.toString()}` : '';
-  const data = await requestJson<{ sessions: SessionSummary[] }>(`/v1/sessions${suffix}`);
+  const data = await requestJson<SessionsListResponse>(`/v1/sessions${suffix}`);
   return data.sessions;
 }
 
@@ -74,7 +78,7 @@ export async function fetchTraces(params?: {
   if (params?.limit !== undefined) query.set('limit', String(params.limit));
   if (params?.offset !== undefined) query.set('offset', String(params.offset));
   const suffix = query.toString() ? `?${query.toString()}` : '';
-  const data = await requestJson<{ traces: TraceSummary[] }>(`/v1/traces${suffix}`);
+  const data = await requestJson<TracesListResponse>(`/v1/traces${suffix}`);
   return data.traces;
 }
 
@@ -82,10 +86,17 @@ export function fetchTraceDetail(traceId: string): Promise<TraceDetail> {
   return requestJson<TraceDetail>(`/v1/traces/${encodeURIComponent(traceId)}`);
 }
 
-export async function fetchProjects(limit = 50, offset = 0): Promise<ProjectSummary[]> {
-  const data = await requestJson<{ projects: ProjectSummary[] }>(
-    `/v1/projects?limit=${limit}&offset=${offset}`,
-  );
+export async function fetchProjects(params?: {
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<ProjectSummary[]> {
+  const query = new URLSearchParams();
+  if (params?.q) query.set('q', params.q);
+  if (params?.limit !== undefined) query.set('limit', String(params.limit));
+  if (params?.offset !== undefined) query.set('offset', String(params.offset));
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  const data = await requestJson<ProjectsListResponse>(`/v1/projects${suffix}`);
   return data.projects;
 }
 
@@ -102,7 +113,7 @@ export async function deleteSession(sessionId: string): Promise<number> {
   if (!res.ok) {
     throw new ApiClientError(res.status, 'delete_failed', `Failed to delete session (${res.status})`);
   }
-  const data = (await res.json()) as { deleted_events: number };
+  const data = (await res.json()) as DeleteSessionResponse;
   return data.deleted_events;
 }
 

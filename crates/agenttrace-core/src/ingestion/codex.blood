@@ -76,17 +76,18 @@ pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.Agen
         }
 
         let ev_type = map_event_type(rec)
-        let scoped_session = "codex:${rec.session_id}"
-        let scoped_event = "codex:${rec.id}"
+        let project_id = rec.project_id ?? "codex-local"
+        let scoped_session = "codex:${project_id}:${rec.session_id}"
+        let scoped_event = "codex:${project_id}:${rec.session_id}:${rec.id}"
         let scoped_parent: Option<str> = if rec.parent_id is .Some(p) {
-            .Some("codex:${p}")
+            .Some("codex:${project_id}:${rec.session_id}:${p}")
         } else {
             .None
         }
         let ev = agenttrace_core.parser.AgentEvent {
             schema_version: .Some("1.0"),
             event_id: scoped_event.clone(),
-            project_id: rec.project_id ?? "codex-local",
+            project_id: project_id,
             session_id: scoped_session.clone(),
             trace_id: scoped_session,
             span_id: scoped_event,

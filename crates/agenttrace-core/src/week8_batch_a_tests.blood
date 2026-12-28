@@ -49,7 +49,7 @@ test "projects_session_detail_ingested_at_and_retention_delete" {
         let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
         let _ = agenttrace_core.storage.persist_events(db_path, events)?
 
-        let projects = agenttrace_core.query.list_projects(db_path, 10, 0)?
+        let projects = agenttrace_core.query.list_projects(db_path, .None, 10, 0)?
         assert projects.len() == 1
         assert projects[0].id == "proj_alpha"
 

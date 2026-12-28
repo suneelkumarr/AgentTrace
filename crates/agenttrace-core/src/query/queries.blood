@@ -281,15 +281,28 @@ pub fn get_trace_detail(db_path: str, trace_id: str) -> Option<TraceDetail> need
     })
 }
 
-pub fn list_projects(db_path: str, limit: u64, offset: u64) -> Vec<ProjectSummary> needs { std.sys.Fs } fails { bsqlite.Error } {
+pub fn list_projects(db_path: str, query_text: Option<str>, limit: u64, offset: u64) -> Vec<ProjectSummary> needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open(db_path)?
     errdefer { bsqlite.Database.close(move db) }
     let lim = clamp_limit(limit)
     let off = offset.to_i64()
-    let rows = db.query_params(
-        "SELECT id, name FROM projects ORDER BY id ASC LIMIT ? OFFSET ?",
-        [bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
-    )?
+    let has_q = if query_text is .Some(q) { !q.trim().is_empty() } else { false }
+    let pattern = if query_text is .Some(q) { escape_like(q.trim()) } else { "" }
+    let rows = match has_q {
+        true => db.query_params(
+            "SELECT id, name FROM projects WHERE id LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' ORDER BY id ASC LIMIT ? OFFSET ?",
+            [
+                bsqlite.OwnedVal.text(pattern),
+                bsqlite.OwnedVal.text(pattern),
+                bsqlite.OwnedVal.Int(lim),
+                bsqlite.OwnedVal.Int(off),
+            ],
+        )?
+        false => db.query_params(
+            "SELECT id, name FROM projects ORDER BY id ASC LIMIT ? OFFSET ?",
+            [bsqlite.OwnedVal.Int(lim), bsqlite.OwnedVal.Int(off)],
+        )?
+    }
     let out: Vec<ProjectSummary> = Vec.with_capacity(rows.len())
     for i in 0..rows.len() {
         out.push(ProjectSummary {

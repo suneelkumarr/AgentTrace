@@ -1,0 +1,134 @@
+namespace agenttrace_core
+
+test "provider_ids_are_project_scoped_and_canonical_ids_are_not_rewritten" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p1_ids")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "ids.db")
+
+        let cc_alpha = agenttrace_core.ingestion.claude_code.import_jsonl("""
+            {"sessionId":"s_same","uuid":"u1","parentUuid":null,"type":"system","timestamp":"2026-12-28T10:00:00Z","projectId":"alpha"}
+            """, 10)?
+        let cc_beta = agenttrace_core.ingestion.claude_code.import_jsonl("""
+            {"sessionId":"s_same","uuid":"u1","parentUuid":null,"type":"system","timestamp":"2026-12-28T10:00:00Z","projectId":"beta"}
+            """, 10)?
+        let cx_alpha = agenttrace_core.ingestion.codex.import_jsonl("""
+            {"id":"u1","session_id":"s_same","parent_id":null,"type":"session.start","timestamp":"2026-12-28T10:00:00Z","project_id":"alpha"}
+            """, 10)?
+        let cx_beta = agenttrace_core.ingestion.codex.import_jsonl("""
+            {"id":"u1","session_id":"s_same","parent_id":null,"type":"session.start","timestamp":"2026-12-28T10:00:00Z","project_id":"beta"}
+            """, 10)?
+        let oc_alpha = agenttrace_core.ingestion.opencode.import_jsonl("""
+            {"part_id":"u1","session_id":"s_same","parent_id":null,"kind":"session_start","created_at":"2026-12-28T10:00:00Z","project_id":"alpha"}
+            """, 10)?
+        let oc_beta = agenttrace_core.ingestion.opencode.import_jsonl("""
+            {"part_id":"u1","session_id":"s_same","parent_id":null,"kind":"session_start","created_at":"2026-12-28T10:00:00Z","project_id":"beta"}
+            """, 10)?
+
+        assert cc_alpha[0].session_id == "claude-code:alpha:s_same"
+        assert cc_alpha[0].trace_id == "claude-code:alpha:s_same"
+        assert cc_alpha[0].event_id == "claude-code:alpha:s_same:u1"
+        assert cc_alpha[0].span_id == "claude-code:alpha:s_same:u1"
+        assert cc_beta[0].session_id == "claude-code:beta:s_same"
+        assert cx_alpha[0].session_id == "codex:alpha:s_same"
+        assert cx_beta[0].event_id == "codex:beta:s_same:u1"
+        assert oc_alpha[0].session_id == "opencode:alpha:s_same"
+        assert oc_beta[0].span_id == "opencode:beta:s_same:u1"
+
+        assert agenttrace_core.storage.persist_events(db_path, cc_alpha)? == 1
+        assert agenttrace_core.storage.persist_events(db_path, cc_beta)? == 1
+        assert agenttrace_core.storage.persist_events(db_path, cx_alpha)? == 1
+        assert agenttrace_core.storage.persist_events(db_path, cx_beta)? == 1
+        assert agenttrace_core.storage.persist_events(db_path, oc_alpha)? == 1
+        assert agenttrace_core.storage.persist_events(db_path, oc_beta)? == 1
+        assert agenttrace_core.query.list_sessions(db_path, .None, .None, 10, 0)?.len() == 6
+
+        let canonical = agenttrace_core.parser.parse_event("""
+            {"event_id":"producer:evt_1","project_id":"alpha","session_id":"producer:session_1","trace_id":"producer:trace_1","span_id":"producer:span_1","parent_span_id":null,"event_type":"tool.completed","timestamp":"2026-12-28T10:00:00Z"}
+            """)?
+        assert canonical.event_id == "producer:evt_1"
+        assert canonical.session_id == "producer:session_1"
+        assert canonical.trace_id == "producer:trace_1"
+        assert canonical.span_id == "producer:span_1"
+    }
+}
+
+test "project_search_and_pagination_are_server_side" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p1_projects")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "projects.db")
+
+        let jsonl = """
+            {"event_id":"p1","project_id":"proj_alpha","session_id":"s_alpha","trace_id":"t_alpha","span_id":"sp1","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-28T10:00:00Z"}
+            {"event_id":"p2","project_id":"proj_beta","session_id":"s_beta","trace_id":"t_beta","span_id":"sp2","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-28T10:00:01Z"}
+            {"event_id":"p3","project_id":"proj_gamma","session_id":"s_gamma","trace_id":"t_gamma","span_id":"sp3","parent_span_id":null,"event_type":"session.started","timestamp":"2026-12-28T10:00:02Z"}
+            """
+        let events = agenttrace_core.ingestion.ingest_jsonl(jsonl, 100)?
+        assert agenttrace_core.storage.persist_events(db_path, events)? == 3
+
+        let searched = agenttrace_core.query.list_projects(db_path, .Some("alpha"), 10, 0)?
+        assert searched.len() == 1
+        assert searched[0].id == "proj_alpha"
+
+        let first_page = agenttrace_core.query.list_projects(db_path, .None, 2, 0)?
+        assert first_page.len() == 2
+        assert first_page[0].id == "proj_alpha"
+        assert first_page[1].id == "proj_beta"
+
+        let second_page = agenttrace_core.query.list_projects(db_path, .None, 2, 2)?
+        assert second_page.len() == 1
+        assert second_page[0].id == "proj_gamma"
+    }
+}
+
+test "sanitized_codex_and_opencode_multi_turn_transcripts" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_p1_transcripts")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "transcripts.db")
+
+        let codex_transcript = """
+            {"id":"m1","session_id":"cx_real_1","parent_id":null,"type":"session.start","timestamp":"2026-12-28T11:00:00Z","project_id":"billing-app"}
+            {"id":"m2","session_id":"cx_real_1","parent_id":"m1","type":"turn.started","timestamp":"2026-12-28T11:00:01Z","project_id":"billing-app"}
+            {"id":"m3","session_id":"cx_real_1","parent_id":"m2","type":"exec_command","timestamp":"2026-12-28T11:00:02Z","project_id":"billing-app","command":"curl -H \\\"Authorization: Bearer cx_secret\\\" http://localhost","exit_code":1,"token":"ghp_cx_secret"}
+            {"id":"m4","session_id":"cx_real_1","parent_id":"m2","type":"file_change","timestamp":"2026-12-28T11:00:03Z","project_id":"billing-app","file_path":"src/invoice.ts","action":"create"}
+            {"id":"m5","session_id":"cx_real_1","parent_id":"m1","type":"session.end","timestamp":"2026-12-28T11:00:04Z","project_id":"billing-app"}
+            """
+        let codex_events = agenttrace_core.ingestion.codex.import_jsonl(codex_transcript, 100)?
+        assert agenttrace_core.storage.persist_events(db_path, codex_events)? == 5
+
+        let codex_detail = agenttrace_core.query.get_trace_detail(db_path, "codex:billing-app:cx_real_1")?
+        if codex_detail is .Some(d) {
+            assert d.trace.status == "error"
+            assert d.events.len() == 5
+            assert d.spans.len() == 5
+            assert !d.events[2].attributes_json.contains("cx_secret")
+            assert !d.events[2].attributes_json.contains("ghp_cx_secret")
+            assert d.events[2].attributes_json.contains("[REDACTED]")
+        } else {
+            assert false
+        }
+
+        let opencode_transcript = """
+            {"part_id":"m1","session_id":"oc_real_1","parent_id":null,"kind":"session_start","created_at":"2026-12-28T12:00:00Z","project_id":"billing-app"}
+            {"part_id":"m2","session_id":"oc_real_1","parent_id":"m1","kind":"message","created_at":"2026-12-28T12:00:01Z","project_id":"billing-app"}
+            {"part_id":"m3","session_id":"oc_real_1","parent_id":"m2","kind":"tool","created_at":"2026-12-28T12:00:02Z","project_id":"billing-app","tool":"bash","status":"error","command":"curl -H \\\"Authorization: Bearer oc_secret\\\" http://localhost","secret":"oc_secret_value"}
+            {"part_id":"m4","session_id":"oc_real_1","parent_id":"m2","kind":"patch","created_at":"2026-12-28T12:00:03Z","project_id":"billing-app","file_path":"src/invoice.ts","status":"ok"}
+            {"part_id":"m5","session_id":"oc_real_1","parent_id":"m1","kind":"session_end","created_at":"2026-12-28T12:00:04Z","project_id":"billing-app"}
+            """
+        let opencode_events = agenttrace_core.ingestion.opencode.import_jsonl(opencode_transcript, 100)?
+        assert agenttrace_core.storage.persist_events(db_path, opencode_events)? == 5
+
+        let opencode_detail = agenttrace_core.query.get_trace_detail(db_path, "opencode:billing-app:oc_real_1")?
+        if opencode_detail is .Some(d) {
+            assert d.trace.status == "error"
+            assert d.events.len() == 5
+            assert d.spans.len() == 5
+            assert !d.events[2].attributes_json.contains("oc_secret")
+            assert d.events[2].attributes_json.contains("[REDACTED]")
+        } else {
+            assert false
+        }
+    }
+}

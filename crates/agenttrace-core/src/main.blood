@@ -6,7 +6,7 @@ priv fn usage_text() -> str {
 
     Usage:
       agenttrace-core init [--db PATH]
-      agenttrace-core serve [--db PATH] [--port PORT]
+      agenttrace-core serve [--db PATH] [--host HOST] [--port PORT]
       agenttrace-core import <jsonl_path> [--format canonical|claude-code|codex|opencode] [--dry-run] [--db PATH]
       agenttrace-core inspect <trace_id> [--db PATH]
       agenttrace-core export <trace_id> [--db PATH]
@@ -39,6 +39,15 @@ priv fn has_flag(args: Vec<str>, flag: str) -> bool {
         }
     }
     false
+}
+
+priv fn serve_addr_for_host(host: str) -> Option<u32> {
+    match host {
+        "127.0.0.1" => .Some(http.LOOPBACK)
+        "localhost" => .Some(http.LOOPBACK)
+        "0.0.0.0" => .Some(http.ANY_ADDR)
+        _ => .None
+    }
 }
 
 priv fn write_line(msg: str) needs { std.sys.Stdio } {
@@ -110,6 +119,11 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
             parsed.to_u16()
         } else {
             8080
+        }
+        let host = parse_flag_value(args, "--host") ?? "127.0.0.1"
+        if serve_addr_for_host(host) is .None {
+            write_line("error: unsupported --host value '${host}' (expected 127.0.0.1, localhost, or 0.0.0.0)")
+            return 2
         }
         let _ = port
         return 0
@@ -329,9 +343,11 @@ pub fn main() -> u8 {
                     return 1
                 }
             }
-            write_line("agenttrace-core listening on http://127.0.0.1:${port}")
+            let host = parse_flag_value(args, "--host") ?? "127.0.0.1"
+            let addr = serve_addr_for_host(host) ?? http.LOOPBACK
+            write_line("agenttrace-core listening on http://${host}:${port}")
             provide { std.tasks.PoolTasks, agenttrace_core.api.LocalApp(db_path) } {
-                http.serve(port) catch {
+                http.serve_with(port, http.ServeOptions { addr: addr }, |_ms: u64| -> http.TickAction { http.TickAction.Continue }) catch {
                     std.sys.IoError { .. } => {
                         write_line("error: server I/O failure")
                         return 1

@@ -106,3 +106,40 @@ export interface SessionDetail {
 export interface DeleteSessionResponse {
   deleted_events: number;
 }
+
+export interface IngestResponse {
+  accepted: number;
+  trace_id: string;
+}
+
+export interface ProjectsListResponse {
+  projects: ProjectSummary[];
+}
+
+export interface SessionsListResponse {
+  sessions: SessionSummary[];
+}
+
+export interface TracesListResponse {
+  traces: TraceSummary[];
+}
+
+export interface CostEstimate {
+  model: string;
+  effective_date: string;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_usd: number;
+  pricing_available: boolean;
+}
+
+export interface SessionComparison {
+  left_session_id: string;
+  right_session_id: string;
+  left_events: number;
+  right_events: number;
+  left_errors: number;
+  right_errors: number;
+  event_delta: number;
+  error_delta: number;
+}

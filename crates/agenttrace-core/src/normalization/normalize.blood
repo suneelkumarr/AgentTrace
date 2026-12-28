@@ -51,16 +51,53 @@ pub fn is_utc_timestamp(ts: str) -> bool {
     t.ends_with("Z") || t.ends_with("+00:00")
 }
 
+fn has_url_credentials(value: str) -> bool {
+    let i: u64 = 0
+    while i + 2 < value.len() {
+        if value.byte(i) == 58 && value.byte(i + 1) == 47 && value.byte(i + 2) == 47 {
+            let j = i + 3
+            let saw_colon = false
+            let scanning = true
+            while j < value.len() && scanning {
+                let b = value.byte(j)
+                if b == 47 || b == 63 || b == 35 || b == 32 || b == 34 || b == 39 {
+                    scanning = false
+                } else {
+                    if b == 58 {
+                        saw_colon = true
+                    }
+                    if b == 64 && saw_colon {
+                        return true
+                    }
+                    j += 1
+                }
+            }
+            i = j
+        } else {
+            i += 1
+        }
+    }
+    false
+}
+
 pub fn redact_attribute(key: str, value: str) -> str {
-    let k = ascii_lower(key)
+    let k = ascii_lower(key).replace("-", "_")
     if k.contains("key")
         || k.contains("token")
         || k.contains("secret")
         || k.contains("password")
+        || k.contains("passwd")
+        || k == "pwd"
+        || k.contains("_pwd")
+        || k.contains("pwd_")
         || k.contains("auth")
         || k.contains("cookie")
         || k.contains("credential")
         || k.contains("env")
+        || k.contains("bearer")
+        || k.contains("jwt")
+        || k.contains("signature")
+        || k.contains("private")
     {
         return "[REDACTED]"
     }
@@ -68,18 +105,83 @@ pub fn redact_attribute(key: str, value: str) -> str {
     if value.contains("sk-")
         || value.contains("ghp_")
         || value.contains("gho_")
-        || v_low.contains("bearer ")
-        || v_low.contains("authorization:")
-        || v_low.contains("api_key=")
-        || v_low.contains("api-key=")
-        || v_low.contains("password=")
-        || v_low.contains("token=")
-        || v_low.contains("\"api_key\"")
-        || v_low.contains("\"token\"")
-        || v_low.contains("\"secret\"")
-        || v_low.contains("\"authorization\"")
+        || value.contains("github_pat_")
+        || value.contains("glpat-")
+        || value.contains("xoxb-")
+        || value.contains("xoxp-")
+        || value.contains("xoxa-")
+        || value.contains("xoxr-")
+        || value.contains("xoxs-")
+        || value.contains("AIza")
         || value.contains("AKIA")
         || value.contains("-----BEGIN ")
+        || (value.contains("eyJ") && value.contains("."))
+        || v_low.contains("bearer ")
+        || v_low.contains("bearer:")
+        || v_low.contains("authorization")
+        || v_low.contains("proxy-authorization")
+        || v_low.contains("x-api-key")
+        || v_low.contains("api_key")
+        || v_low.contains("api-key")
+        || v_low.contains("apikey")
+        || v_low.contains("access_token")
+        || v_low.contains("accesstoken")
+        || v_low.contains("refresh_token")
+        || v_low.contains("refreshtoken")
+        || v_low.contains("id_token")
+        || v_low.contains("auth_token")
+        || v_low.contains("client_secret")
+        || v_low.contains("clientsecret")
+        || v_low.contains("private_key")
+        || v_low.contains("privatekey")
+        || v_low.contains("secret_key")
+        || v_low.contains("secretkey")
+        || v_low.contains("session_cookie")
+        || v_low.contains("sessioncookie")
+        || v_low.contains("set-cookie")
+        || v_low.contains("aws_secret_access_key")
+        || v_low.contains("aws_session_token")
+        || v_low.contains("password_hash")
+        || v_low.contains("passwordhash")
+        || v_low.contains("password=")
+        || v_low.contains("password:")
+        || v_low.contains("password\":")
+        || v_low.contains("password is")
+        || v_low.contains("passwd=")
+        || v_low.contains("passwd:")
+        || v_low.contains("passwd\":")
+        || v_low.contains("pwd=")
+        || v_low.contains("pwd\":")
+        || v_low.contains("token=")
+        || v_low.contains("token:")
+        || v_low.contains("token\":")
+        || v_low.contains("token is")
+        || v_low.contains("secret=")
+        || v_low.contains("secret:")
+        || v_low.contains("secret\":")
+        || v_low.contains("secret is")
+        || v_low.contains("cookie=")
+        || v_low.contains("cookie:")
+        || v_low.contains("cookie\":")
+        || v_low.contains("--api-key ")
+        || v_low.contains("--api-key=")
+        || v_low.contains("--apikey ")
+        || v_low.contains("--apikey=")
+        || v_low.contains("--token ")
+        || v_low.contains("--token=")
+        || v_low.contains("--password ")
+        || v_low.contains("--password=")
+        || v_low.contains("--passwd ")
+        || v_low.contains("--passwd=")
+        || v_low.contains("--secret ")
+        || v_low.contains("--secret=")
+        || v_low.contains("--auth-token ")
+        || v_low.contains("--auth-token=")
+        || v_low.contains("--access-token ")
+        || v_low.contains("--access-token=")
+        || v_low.contains("--client-secret ")
+        || v_low.contains("--client-secret=")
+        || has_url_credentials(v_low)
     {
         return "[REDACTED]"
     }

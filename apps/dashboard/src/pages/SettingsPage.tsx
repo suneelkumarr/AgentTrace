@@ -1,20 +1,17 @@
-import { Alert, Badge, Button, Card, Group, Select, Stack, Text, Title } from '@mantine/core';
+import { Alert, Badge, Button, Card, Group, Stack, Text, Title } from '@mantine/core';
 import { useState } from 'react';
+import { SessionPicker } from '../components/SessionPicker';
 import { deleteSession } from '../services/api';
-import type { HealthResponse, SessionSummary } from '../types/trace';
+import type { HealthResponse } from '../types/trace';
 
 interface SettingsPageProps {
   health: HealthResponse | null;
-  sessions: SessionSummary[];
-  onSessionDeleted: (sessionId: string) => void;
+  onSessionDeleted: () => void;
 }
 
-export function SettingsPage({
-  health,
-  sessions,
-  onSessionDeleted,
-}: SettingsPageProps) {
+export function SettingsPage({ health, onSessionDeleted }: SettingsPageProps) {
   const [targetSession, setTargetSession] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -25,8 +22,9 @@ export function SettingsPage({
     try {
       const deleted = await deleteSession(targetSession);
       setStatusMsg(`Deleted session '${targetSession}' (${deleted} events removed).`);
-      onSessionDeleted(targetSession);
       setTargetSession(null);
+      setRefreshKey((key) => key + 1);
+      onSessionDeleted();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to delete session');
     }
@@ -58,13 +56,13 @@ export function SettingsPage({
           <Text size="sm" c="dimmed">
             Permanently remove a session and its traces, spans, and events from local SQLite storage.
           </Text>
-          <Group>
-            <Select
-              placeholder="Select session to delete"
-              data={sessions.map((s) => ({ value: s.id, label: `${s.id} (${s.project_id})` }))}
+          <Group align="flex-start">
+            <SessionPicker
               value={targetSession}
               onChange={setTargetSession}
-              w={300}
+              placeholder="Search session to delete"
+              refreshKey={refreshKey}
+              width={360}
             />
             <Button color="red" disabled={!targetSession} onClick={handleDelete}>
               Delete Session

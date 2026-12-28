@@ -8,6 +8,19 @@ JSONL="/tmp/agenttrace_parse_10k.jsonl"
 
 trap 'rm -f "$BIN" "$JSONL"' EXIT
 
+echo "=== Environment ==="
+date -u +"date_utc=%Y-%m-%dT%H:%M:%SZ"
+uname -a
+blood --version
+nproc
+free -h | head -n 2
+git -C "$ROOT_DIR" rev-parse --short HEAD || true
+if [ -n "$(git -C "$ROOT_DIR" status --porcelain 2>/dev/null)" ]; then
+  echo "working_tree=dirty"
+else
+  echo "working_tree=clean"
+fi
+
 cd "$CORE_DIR"
 blood build agenttrace_core.main --release -o "$BIN"
 

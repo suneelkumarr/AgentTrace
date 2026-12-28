@@ -8,15 +8,22 @@ JSONL="/tmp/agenttrace_bench_10k.jsonl"
 DB="/tmp/agenttrace_bench_10k.db"
 
 cleanup() {
-  rm -f "$BIN" "$JSONL" "$DB"
+  rm -f "$BIN" "$JSONL" "$DB" "$DB-wal" "$DB-shm"
 }
 trap cleanup EXIT
 
 echo "=== Environment ==="
+date -u +"date_utc=%Y-%m-%dT%H:%M:%SZ"
 uname -a
 blood --version
 nproc
 free -h | head -n 2
+git -C "$ROOT_DIR" rev-parse --short HEAD || true
+if [ -n "$(git -C "$ROOT_DIR" status --porcelain 2>/dev/null)" ]; then
+  echo "working_tree=dirty"
+else
+  echo "working_tree=clean"
+fi
 
 echo "=== Building release binary ==="
 cd "$CORE_DIR"

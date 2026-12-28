@@ -8,14 +8,12 @@ import type { SessionSummary } from '../types/trace';
 const PAGE_SIZE = 20;
 
 interface SessionsPageProps {
-  initialSessions: SessionSummary[];
   projectFilter: string | null;
   onClearProjectFilter: () => void;
   onSelectSession: (sessionId: string) => void;
 }
 
 export function SessionsPage({
-  initialSessions,
   projectFilter,
   onClearProjectFilter,
   onSelectSession,
@@ -23,7 +21,7 @@ export function SessionsPage({
   const [search, setSearch] = useState('');
   const [debouncedSearch] = useDebouncedValue(search, 250);
   const [page, setPage] = useState(0);
-  const [sessions, setSessions] = useState<SessionSummary[]>(initialSessions);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

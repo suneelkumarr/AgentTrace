@@ -1,6 +1,6 @@
 # REST API (`v1`)
 
-The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bound to `127.0.0.1` by default. Business logic, correlation, validation, redaction, and aggregation stay in the Blood core engine.
+The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bound to `127.0.0.1` by default (`--host 0.0.0.0` is available explicitly for containers). Business logic, correlation, validation, redaction, and aggregation stay in the Blood core engine.
 
 ## Endpoints (All 16 `v1` Routes)
 
@@ -11,7 +11,7 @@ The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bou
 | `POST` | `/v1/events/jsonl` | Ingest multi-line canonical JSONL events |
 | `POST` | `/v1/traces` | Ingest batch JSON trace lines (`BatchTracesRequest`) |
 | `POST` | `/v1/import/{provider}` | Import provider JSONL (`claude-code`, `codex`, `opencode`, `canonical`) |
-| `GET` | `/v1/projects` | List projects (`limit`, `offset`) |
+| `GET` | `/v1/projects` | List projects (`q`, `limit`, `offset`) |
 | `GET` | `/v1/sessions` | List sessions (`project_id`, `q`, `limit`, `offset`) |
 | `GET` | `/v1/sessions/{id}` | Get session metadata and its traces |
 | `DELETE` | `/v1/sessions/{id}` | Delete session and its traces, spans, and events |
