@@ -1,6 +1,6 @@
 # REST API (`v1`)
 
-The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bound to `127.0.0.1` by default. Business logic, correlation, validation, redaction, and aggregation stay in the Blood core engine.
+The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bound to `127.0.0.1` by default (`--host 0.0.0.0` is available explicitly for containers). Business logic, correlation, validation, redaction, and aggregation stay in the Blood core engine.
 
 ## Endpoints (All 16 `v1` Routes)
 
