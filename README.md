@@ -129,6 +129,15 @@ Measured on **2026-12-28 at 05:42 UTC** on WSL2 `Linux 6.18.58.1-microsoft-stand
 | 10,000 synthetic JSONL events (parse + validate `--dry-run`) | [`run_parse_bench.sh`](benchmarks/parsing/run_parse_bench.sh) | **50 ms** |
 | 10,000-event import peak memory (RSS) | [`run_memory_bench.sh`](benchmarks/memory/run_memory_bench.sh) | **20,492 KB** (~20.0 MB) |
 
+Scale results measured on **2026-12-28 at 06:48 UTC** from a clean clone of commit `8967fe0` on the same WSL2 environment (Intel Core i7-13700HX, 24 vCPUs, approximately 15.5 GiB RAM, `blood 0.0.25 --release`; `working_tree=clean`):
+
+| Events | CLI import | Peak import RSS | SQLite DB | Overview median/p95 | Trace detail median/p95 | Dashboard API median/p95 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100,000 | **11.445 s** (**8,737 events/sec**) | **318.5 MiB** | **69.8 MB** | **10.901/11.681 ms** | **0.560/0.665 ms** | **13.001/13.550 ms** |
+| 1,000,000 | **130.470 s** (**7,665 events/sec**) | **337.3 MiB** | **716.6 MB** | **118.198/140.785 ms** | **0.568/0.660 ms** | **111.685/115.588 ms** |
+
+Sequential HTTP JSONL ingestion of 100,000 events in 1,000-event batches measured **4,147 events/sec**. These are single-run synthetic-workload results, not competitor comparisons. See [`benchmarks/README.md`](benchmarks/README.md) for workload shape, detailed query latency, cold-start results, and interpretation limits.
+
 ---
 
 ## Supported Integrations

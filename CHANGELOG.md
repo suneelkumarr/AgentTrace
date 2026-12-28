@@ -2,6 +2,13 @@
 
 All notable changes to AgentTrace will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- Seeded synthetic demo dataset, idempotent demo seed script, real dashboard screenshot, and developer guide.
+- Reproducible 100,000- and 1,000,000-event scale benchmark covering chunked CLI import, HTTP ingestion, query latency, database size, memory, cold start, and dashboard-style API load.
+- Recorded clean-clone scale results from commit `8967fe0`: 8,737 events/sec at 100,000 events, 7,665 events/sec at 1,000,000 events, and 4,147 events/sec for sequential HTTP JSONL ingestion under the documented synthetic workload.
+
 ## [0.1.0] — 2026-12-28
 
 ### Added
