@@ -1,0 +1,107 @@
+namespace agenttrace_core
+
+fn sample_report_detail() -> agenttrace_core.query.TraceDetail {
+    let events: Vec<agenttrace_core.query.EventRecord> = [
+        agenttrace_core.query.EventRecord {
+            id: "e2",
+            schema_version: "1.0",
+            project_id: "proj",
+            session_id: "sess-1",
+            trace_id: "trace-1",
+            span_id: "sp-2",
+            parent_span_id: .Some("sp-1"),
+            event_type: "command.executed",
+            timestamp: "2026-12-28T10:00:02Z",
+            ingested_at: "2026-12-28T10:00:03Z",
+            attributes_json: "{\"operation_status\":\"error\",\"command\":\"echo | secret\",\"duration_ms\":\"200\"}",
+        },
+        agenttrace_core.query.EventRecord {
+            id: "e1",
+            schema_version: "1.0",
+            project_id: "proj",
+            session_id: "sess-1",
+            trace_id: "trace-1",
+            span_id: "sp-1",
+            parent_span_id: .None,
+            event_type: "agent.started",
+            timestamp: "2026-12-28T10:00:01Z",
+            ingested_at: "2026-12-28T10:00:02Z",
+            attributes_json: "{\"prompt\":\"private prompt\",\"thinking\":\"private reasoning\",\"input_tokens\":\"100\",\"output_tokens\":\"20\"}",
+        },
+    ]
+    let spans: Vec<agenttrace_core.query.SpanRecord> = [
+        agenttrace_core.query.SpanRecord {
+            id: "sp-1",
+            trace_id: "trace-1",
+            parent_id: .None,
+            name: "root",
+            status: "ok",
+            started_at: "2026-12-28T10:00:01Z",
+        },
+    ]
+    agenttrace_core.query.TraceDetail {
+        trace: agenttrace_core.query.TraceSummary {
+            id: "trace-1",
+            session_id: "sess-1",
+            status: "error",
+            started_at: "2026-12-28T10:00:01Z",
+        },
+        spans: move spans,
+        events: move events,
+    }
+}
+
+test "markdown_report_orders_events_and_excludes_sensitive_payloads" {
+    let report = agenttrace_core.analytics.render_trace_markdown(sample_report_detail())
+    assert report.contains("# AgentTrace debugging report")
+    assert report.contains("| Trace ID | trace-1 |")
+    assert !report.contains("private prompt")
+    assert !report.contains("private reasoning")
+    assert report.contains("excluded sensitive content")
+    assert report.contains("| 1 | 2026-12-28T10:00:01Z | agent.started |")
+    assert report.contains("| 2 | 2026-12-28T10:00:02Z | command.executed | echo \\| secret | error | 200 ms |")
+    assert report.contains("- Error events: 1")
+    assert report.contains("- Command events: 1")
+    assert report.contains("- Input tokens: 100; output tokens: 20")
+    assert report.contains("p95 200 ms")
+}
+
+test "markdown_report_is_deterministic_for_identical_input" {
+    let left = agenttrace_core.analytics.render_trace_markdown(sample_report_detail())
+    let right = agenttrace_core.analytics.render_trace_markdown(sample_report_detail())
+    assert left == right
+}
+
+test "markdown_report_reports_unavailable_duration_and_malformed_attributes" {
+    let detail = sample_report_detail()
+    detail.events[1].attributes_json = "not-json"
+    let report = agenttrace_core.analytics.render_trace_markdown(move detail)
+    assert report.contains("| unavailable |")
+    assert report.contains("Duration coverage: 1 of 2 shown events")
+}
+
+test "markdown_report_bounds_event_count_and_escapes_newlines" {
+    let detail = sample_report_detail()
+    let i: u64 = 0
+    while i < 505 {
+        let attrs = "{\"command\":\"line1\\nline2|pipe\",\"operation_status\":\"unknown\"}"
+        detail.events.push(agenttrace_core.query.EventRecord {
+            id: "bulk-${i}",
+            schema_version: "1.0",
+            project_id: "proj",
+            session_id: "sess-1",
+            trace_id: "trace-1",
+            span_id: "sp-1",
+            parent_span_id: .None,
+            event_type: "command.executed",
+            timestamp: "2026-12-28T10:01:00Z",
+            ingested_at: "2026-12-28T10:01:01Z",
+            attributes_json: attrs,
+        })
+        i += 1
+    }
+    let report = agenttrace_core.analytics.render_trace_markdown(move detail)
+    assert report.contains("Truncated: showing 500 of 507 events")
+    assert report.contains("line1 line2\\|pipe")
+    assert !report.contains("line1\nline2")
+}

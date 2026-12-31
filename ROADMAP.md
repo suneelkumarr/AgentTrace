@@ -51,6 +51,6 @@ See [AGENTTRACE_8_WEEK_ROADMAP.md](docs/development/AGENTTRACE_8_WEEK_ROADMAP.md
 - Python SDK & Node.js SDK *(starter zero-dep HTTP clients in `sdks/python/` & `sdks/node/`)*
 - Multi-agent visualization *(starter example in `examples/multi-agent/`)*
 - MCP server for querying traces *(planned)*
-- Exportable debugging reports *(trace JSON export implemented; markdown/HTML reports planned)*
+- Exportable debugging reports *(trace JSON export and privacy-preserving markdown reports implemented; HTML reports planned)*
 - Plugin architecture *(planned)*
 - Optional remote team collaboration *(planned)*

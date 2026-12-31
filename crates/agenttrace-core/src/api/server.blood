@@ -144,6 +144,7 @@ pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, st
         b.add(http.Method.Get, "/v1/export/{id}", 15)?
         b.add(http.Method.Delete, "/v1/sessions/{id}", 16)?
         b.add(http.Method.Get, "/v1/events", 17)?
+        b.add(http.Method.Get, "/v1/export/{id}/report", 18)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -417,6 +418,21 @@ pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, st
                     err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
                 }
                 http.Response.json(200, EventsListResponse { events: move events })
+            }
+            18 => {
+                let tid = path_param_decode(req.param(0) ?? "")
+                if tid.is_empty() {
+                    return http.Response.error_json(400, "missing_trace_id", "Trace ID is required")
+                }
+                let detail = agenttrace_core.query.get_trace_detail(db_path, tid) catch {
+                    err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
+                }
+                if detail is .Some(d) {
+                    let md = agenttrace_core.analytics.render_trace_markdown(move d)
+                    http.Response.text(200, md).with_header("Content-Disposition", "attachment; filename=\"trace-${tid}.md\"")
+                } else {
+                    http.Response.error_json(404, "trace_not_found", "Trace not found")
+                }
             }
             _ => http.Response.status_json(404)
         }

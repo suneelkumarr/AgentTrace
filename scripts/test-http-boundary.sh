@@ -359,5 +359,17 @@ check_provider_route(
 status, body = request('POST', '/v1/import/unknown-provider', '{}', {'Content-Type': 'application/x-ndjson'})
 check_status('POST /v1/import/unknown-provider', status, 400, body)
 
-print('HTTP boundary suite passed for /v1/events, /v1/traces, /v1/events/jsonl, and /v1/import/{canonical,claude-code,codex,opencode}: valid, duplicate, malformed, validation, invalid UTF-8, oversized, and redaction checks.')
+status, body = request('GET', '/v1/export/http_event_trace/report')
+check_status('GET /v1/export/http_event_trace/report', status, 200, body)
+check_contains('GET report markdown header', body, '# AgentTrace debugging report')
+check_contains('GET report trace ID', body, '| Trace ID | http_event_trace |')
+check_contains('GET report redaction', body, '[REDACTED]')
+check_not_contains('GET report leaks secret', body, 'http_event_secret')
+check_contains('GET report evidence boundary', body, 'Excluded: prompts, reasoning')
+
+status, body = request('GET', '/v1/export/does-not-exist/report')
+check_status('GET /v1/export/does-not-exist/report', status, 404, body)
+check_contains('GET report 404 reason', body, 'trace_not_found')
+
+print('HTTP boundary suite passed for /v1/events, /v1/traces, /v1/events/jsonl, /v1/import/{canonical,claude-code,codex,opencode}, and /v1/export/{id}/report: valid, duplicate, malformed, validation, invalid UTF-8, oversized, and redaction checks.')
 PY

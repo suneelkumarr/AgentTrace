@@ -1,0 +1,307 @@
+namespace agenttrace_core.analytics
+
+const MAX_REPORT_EVENTS: u64 = 500
+const MAX_REPORT_SPANS: u64 = 200
+const MAX_REPORT_VALUE: u64 = 120
+
+fn clean_cell(value: str) -> str {
+    let flat = value.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+    let trimmed = flat.trim()
+    if trimmed.len() <= MAX_REPORT_VALUE {
+        trimmed
+    } else {
+        "${trimmed[0..MAX_REPORT_VALUE]}..."
+    }
+}
+
+fn opt_cell(value: Option<str>) -> str {
+    if value is .Some(v) {
+        clean_cell(v)
+    } else {
+        "unavailable"
+    }
+}
+
+fn opt_u64_cell(value: Option<u64>) -> str {
+    if value is .Some(v) {
+        "${v}"
+    } else {
+        "unavailable"
+    }
+}
+
+fn report_parse_duration_ms(value: str) -> Option<u64> {
+    let trimmed = value.trim()
+    if trimmed.len() == 0 {
+        return .None
+    }
+    let parsed = std.text.parse_u64(trimmed) ?? 0
+    .Some(parsed)
+}
+
+fn attr_value(attrs: Map<str, str>, keys: Vec<str>) -> Option<str> {
+    let i: u64 = 0
+    while i < keys.len() {
+        if attrs.get_view(keys[i]) is .Some(value) {
+            let trimmed = value.trim()
+            if trimmed.len() > 0 {
+                return .Some(trimmed.clone())
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+fn attr_duration(attrs: Map<str, str>) -> Option<u64> {
+    if attr_value(attrs, ["duration_ms", "operation.duration_ms", "tool.duration_ms"]) is .Some(raw) {
+        report_parse_duration_ms(raw)
+    } else {
+        .None
+    }
+}
+
+fn status_of(event_type: str, attrs: Map<str, str>) -> str {
+    if attr_value(attrs, ["operation_status", "status"]) is .Some(raw) {
+        let normalized = raw.trim().lower()
+        return normalized
+    }
+    let lower = event_type.lower()
+    if lower.contains("failed") || lower.contains("exception") {
+        "error"
+    } else if lower.contains("started") {
+        "running"
+    } else if lower.contains("completed") || lower.contains("executed") || lower.contains("modified") || lower.contains("created") {
+        "success"
+    } else {
+        "unknown"
+    }
+}
+
+fn risk_label(value: str) -> str {
+    let lower = value.lower()
+    if lower.contains("prompt") || lower.contains("completion") || lower.contains("reasoning") || lower.contains("thinking") || lower.contains("tool_output") || lower.contains("stdout") || lower.contains("stderr") {
+        "excluded sensitive content"
+    } else {
+        "operational metadata"
+    }
+}
+
+fn sorted_events(move events: Vec<agenttrace_core.query.EventRecord>) -> Vec<agenttrace_core.query.EventRecord> {
+    let items = events
+    let n = items.len()
+    let i: u64 = 1
+    while i < n {
+        let j = i
+        while j > 0 {
+            let left = items[j - 1].clone()
+            let right = items[j].clone()
+            if left.timestamp <= right.timestamp {
+                j = 0
+            } else {
+                items[j - 1] = move right
+                items[j] = move left
+                j -= 1
+            }
+        }
+        i += 1
+    }
+    items
+}
+
+fn sorted_u64(move values: Vec<u64>) -> Vec<u64> {
+    let items = values
+    let n = items.len()
+    let i: u64 = 1
+    while i < n {
+        let j = i
+        while j > 0 {
+            let left = items[j - 1]
+            let right = items[j]
+            if left <= right {
+                j = 0
+            } else {
+                items[j - 1] = right
+                items[j] = left
+                j -= 1
+            }
+        }
+        i += 1
+    }
+    items
+}
+
+fn report_percentile(move values: Vec<u64>, percent: u64) -> Option<u64> {
+    if values.len() == 0 {
+        return .None
+    }
+    let sorted = sorted_u64(move values)
+    let rank = (sorted.len() * percent + 50) / 100
+    let idx = if rank == 0 { 0 } else if rank > sorted.len() { sorted.len() - 1 } else { rank - 1 }
+    .Some(sorted[idx])
+}
+
+// Builds a deterministic, privacy-preserving markdown debugging report for a trace.
+// Only stored, redacted operational metadata is rendered; prompts, reasoning, assistant
+// text, tool outputs, and unrecognized attributes are never included.
+pub fn render_trace_markdown(move detail: agenttrace_core.query.TraceDetail) -> str {
+    let events = sorted_events(move detail.events)
+    let total_events = events.len()
+    let shown_events = if total_events > MAX_REPORT_EVENTS { MAX_REPORT_EVENTS } else { total_events }
+    let total_spans = detail.spans.len()
+    let shown_spans = if total_spans > MAX_REPORT_SPANS { MAX_REPORT_SPANS } else { total_spans }
+
+    let errors: u64 = 0
+    let unknown_outcomes: u64 = 0
+    let known_outcomes: u64 = 0
+    let commands: u64 = 0
+    let file_changes: u64 = 0
+    let input_tokens: u64 = 0
+    let output_tokens: u64 = 0
+    let durations: Vec<u64> = Vec.new()
+    let event_lines: Vec<str> = Vec.new()
+
+    let i: u64 = 0
+    while i < shown_events {
+        let event = events[i]
+        let attrs = std.json.decode<Map<str, str>>(event.attributes_json) catch {
+            std.json.Bad { .. } => Map.new()
+        }
+        let status = status_of(event.event_type, attrs)
+        if status == "error" {
+            errors += 1
+        } else if status == "unknown" {
+            unknown_outcomes += 1
+        } else {
+            known_outcomes += 1
+        }
+        let lower_type = event.event_type.lower()
+        if lower_type.starts_with("command.") {
+            commands += 1
+        }
+        if lower_type.starts_with("file.") {
+            file_changes += 1
+        }
+        if attr_value(attrs, ["input_tokens", "llm.input_tokens"]) is .Some(raw) {
+            input_tokens += std.text.parse_u64(raw) ?? 0
+        }
+        if attr_value(attrs, ["output_tokens", "llm.output_tokens"]) is .Some(raw) {
+            output_tokens += std.text.parse_u64(raw) ?? 0
+        }
+        if attr_duration(attrs) is .Some(ms) {
+            durations.push(ms)
+        }
+
+        let label = if attr_value(attrs, ["command", "tool.command"]) is .Some(cmd) {
+            clean_cell(cmd)
+        } else if attr_value(attrs, ["file_path", "path"]) is .Some(path) {
+            clean_cell(path)
+        } else if attr_value(attrs, ["model", "llm.model"]) is .Some(model) {
+            "LLM · ${clean_cell(model)}"
+        } else {
+            clean_cell(event.event_type)
+        }
+        let duration_cell = if attr_duration(attrs) is .Some(ms) {
+            "${ms} ms"
+        } else {
+            "unavailable"
+        }
+        event_lines.push("| ${i + 1} | ${clean_cell(event.timestamp)} | ${clean_cell(event.event_type)} | ${label} | ${status} | ${duration_cell} |")
+        i += 1
+    }
+
+    let lines: Vec<str> = Vec.new()
+    lines.push("# AgentTrace debugging report")
+    lines.push("")
+    lines.push("## Trace")
+    lines.push("")
+    lines.push("| Field | Value |")
+    lines.push("| --- | --- |")
+    lines.push("| Trace ID | ${clean_cell(detail.trace.id)} |")
+    lines.push("| Session ID | ${clean_cell(detail.trace.session_id)} |")
+    lines.push("| Status | ${clean_cell(detail.trace.status)} |")
+    lines.push("| Started (UTC) | ${clean_cell(detail.trace.started_at)} |")
+    lines.push("| Spans | ${total_spans} |")
+    lines.push("| Stored events | ${total_events} |")
+    lines.push("")
+    lines.push("## Observed summary")
+    lines.push("")
+    lines.push("- Error events: ${errors}")
+    lines.push("- Command events: ${commands}")
+    lines.push("- File change events: ${file_changes}")
+    lines.push("- Successful/completed outcomes: ${known_outcomes}")
+    lines.push("- Unknown outcomes: ${unknown_outcomes}")
+    lines.push("- Input tokens: ${input_tokens}; output tokens: ${output_tokens}")
+    if durations.len() > 0 {
+        let sorted = sorted_u64(move durations)
+        let total: u64 = 0
+        for value in sorted {
+            total += value
+        }
+        let avg = (total + sorted.len() / 2) / sorted.len()
+        lines.push("- Duration coverage: ${sorted.len()} of ${shown_events} shown events (avg ${avg} ms, p95 ${opt_u64_cell(report_percentile(sorted.clone(), 95))} ms, max ${sorted[sorted.len() - 1]} ms)")
+    } else {
+        lines.push("- Duration coverage: unavailable (no stored duration attributes)")
+    }
+    lines.push("")
+    lines.push("## Confidence and evidence boundary")
+    lines.push("")
+    lines.push("- Observed: counts, timestamps, statuses, and durations come from stored redacted events.")
+    lines.push("- Unavailable: missing values are reported as `unavailable`, never as zero.")
+    lines.push("- Excluded: prompts, reasoning, assistant text, tool outputs, and unrecognized attributes are not rendered by this report.")
+    lines.push("- Heuristics: retry and bottleneck analysis are separate session intelligence outputs and are not asserted as facts here.")
+    lines.push("")
+    lines.push("## Spans")
+    lines.push("")
+    lines.push("| Span ID | Name | Status | Started (UTC) |")
+    lines.push("| --- | --- | --- | --- |")
+    let s: u64 = 0
+    while s < shown_spans {
+        let span = detail.spans[s]
+        lines.push("| ${clean_cell(span.id)} | ${clean_cell(span.name)} | ${clean_cell(span.status)} | ${clean_cell(span.started_at)} |")
+        s += 1
+    }
+    if total_spans > shown_spans {
+        lines.push("")
+        lines.push("_Truncated: showing ${shown_spans} of ${total_spans} spans._")
+    }
+    lines.push("")
+    lines.push("## Chronological events")
+    lines.push("")
+    lines.push("| # | Timestamp (UTC) | Event type | Operational label | Status | Duration |")
+    lines.push("| --- | --- | --- | --- | --- | --- |")
+    for line in event_lines {
+        lines.push(line.clone())
+    }
+    if total_events > shown_events {
+        lines.push("")
+        lines.push("_Truncated: showing ${shown_events} of ${total_events} events; summary counts reflect the shown events only._")
+    }
+    lines.push("")
+    lines.push("## Attribute exposure")
+    lines.push("")
+    lines.push("| Attribute | Classification |")
+    lines.push("| --- | --- |")
+    let seen: Vec<str> = Vec.new()
+    let e: u64 = 0
+    while e < shown_events {
+        let attrs = std.json.decode<Map<str, str>>(events[e].attributes_json) catch {
+            std.json.Bad { .. } => Map.new()
+        }
+        for key in attrs.keys() {
+            let present = false
+            for existing in seen {
+                if existing == key {
+                    present = true
+                }
+            }
+            if !present {
+                seen.push(key.clone())
+                lines.push("| ${clean_cell(key)} | ${risk_label(key)} |")
+            }
+        }
+        e += 1
+    }
+    lines.push("")
+    std.text.join(lines, "\n")
+}

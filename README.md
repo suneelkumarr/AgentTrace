@@ -149,6 +149,10 @@ Sequential HTTP JSONL ingestion of 100,000 events in 1,000-event batches measure
 
 See [Integrations Guide](docs/integrations/README.md).
 
+## Debugging Reports
+
+Export a privacy-preserving markdown report for any stored trace with `agenttrace-core report <trace_id> --db agenttrace.db` or `GET /v1/export/{id}/report`. Reports render stored, redacted operational metadata only — prompts, reasoning, assistant text, tool outputs, and unrecognized attributes are excluded; missing durations are reported as `unavailable` rather than zero, and event/span tables are bounded.
+
 ---
 
 ## Roadmap & Contributing

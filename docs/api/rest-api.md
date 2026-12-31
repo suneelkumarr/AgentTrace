@@ -2,7 +2,7 @@
 
 The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bound to `127.0.0.1` by default (`--host 0.0.0.0` is available explicitly for containers). Business logic, correlation, validation, redaction, and aggregation stay in the Blood core engine.
 
-## Endpoints (All 17 `v1` Routes)
+## Endpoints (All 18 `v1` Routes)
 
 | Method | Endpoint | Purpose |
 |---|---|---|
@@ -21,5 +21,6 @@ The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bou
 | `GET` | `/v1/traces` | List traces (`session_id`, `status`, `q`, `limit`, `offset`) |
 | `GET` | `/v1/traces/{id}` | Get full trace details (`trace`, `spans`, `events`) |
 | `GET` | `/v1/export/{id}` | Export trace as downloadable JSON attachment |
+| `GET` | `/v1/export/{id}/report` | Export a privacy-preserving markdown debugging report (`text/markdown; charset=utf-8`) for a trace; 404 when unknown |
 | `GET` | `/v1/metrics/overview` | Aggregate overview counts |
 | `POST` | `/v1/cost/estimate` | Estimate token cost from a validated dated `ModelPrice` table; optional `as_of_date` selects the latest price effective on or before that date, and unavailable pricing returns `estimated_usd: null` with a status and reason |

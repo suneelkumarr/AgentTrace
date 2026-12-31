@@ -10,6 +10,7 @@ priv fn usage_text() -> str {
       agenttrace-core import <jsonl_path> [--format canonical|claude-code|codex|opencode] [--dry-run] [--db PATH]
       agenttrace-core inspect <trace_id> [--db PATH]
       agenttrace-core export <trace_id> [--db PATH]
+      agenttrace-core report <trace_id> [--db PATH]
       agenttrace-core sessions [--db PATH] [--limit N]
       agenttrace-core overview [--db PATH]
       agenttrace-core analyze <session_id> [--db PATH]
@@ -212,6 +213,33 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
         }
         if detail is .Some(d) {
             write_line(std.json.encode(d))
+            return 0
+        } else {
+            write_line("error: trace '${trace_id}' not found")
+            return 1
+        }
+    }
+
+    if cmd == "report" {
+        if args.len() < 2 {
+            write_line("error: missing <trace_id>\n${usage_text()}")
+            return 2
+        }
+        let trace_id = args[1].clone()
+        agenttrace_core.storage.init_database(db_path) catch {
+            err => {
+                write_line("error: database init failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        let detail = agenttrace_core.query.get_trace_detail(db_path, trace_id) catch {
+            err => {
+                write_line("error: query failed: ${bsqlite.error_text(err)}")
+                return 1
+            }
+        }
+        if detail is .Some(d) {
+            write_line(agenttrace_core.analytics.render_trace_markdown(move d))
             return 0
         } else {
             write_line("error: trace '${trace_id}' not found")

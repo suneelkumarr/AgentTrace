@@ -25,7 +25,7 @@ for (const m of serverBlood.matchAll(routeRegex)) {
   serverRoutes.push({ method: m[1].toUpperCase(), path: m[2] });
 }
 
-assert.equal(serverRoutes.length, 17, `Expected 17 routes in server.blood, found ${serverRoutes.length}`);
+assert.equal(serverRoutes.length, 18, `Expected 18 routes in server.blood, found ${serverRoutes.length}`);
 
 for (const r of serverRoutes) {
   const docToken = `\`${r.method}\` | \`${r.path}\``;

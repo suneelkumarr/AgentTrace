@@ -12,6 +12,7 @@ All notable changes to AgentTrace will be documented in this file.
 - Real OpenTelemetry validation harness (`scripts/validate-otlp.py`) that captures an OTLP/HTTP protobuf export from the OpenTelemetry SDK, converts it through the OTLP mapper, and verifies error-span and token handling; the mapper now accepts protobuf JSON status enum names such as `STATUS_CODE_ERROR` as well as numeric status codes, and prompt/completion/message-content and credential attributes are redacted during conversion.
 - Database upgrade validation harness (`scripts/validate-upgrade.py`), overridable Docker host ports (`AGENTTRACE_CORE_PORT`, `AGENTTRACE_DASHBOARD_PORT`) for isolated smoke tests without port conflicts, and a `.dockerignore` that keeps local dependencies, build output, databases, and demo media out of Docker build contexts.
 - Execution replay in trace detail with chronological play/pause, scrubbing, restart, speed control, jump-to-error, cumulative error/command/file/token/duration metrics, step navigation, and synchronized span waterfall and inspector state.
+- Exportable markdown debugging reports via `agenttrace-core report <trace_id>` and `GET /v1/export/{id}/report`, with bounded event/span tables, explicit unavailable values, escaped cells, and an attribute exposure classification that excludes prompts, reasoning, assistant text, and tool outputs.
 
 ## [0.2.0] — 2026-12-28
 
