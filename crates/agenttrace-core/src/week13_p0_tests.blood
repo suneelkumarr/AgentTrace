@@ -1,0 +1,276 @@
+namespace agenttrace_core
+
+test "claude_code_real_transcript_is_sanitized_and_correlated" {
+    let raw = """
+        {"type":"last-prompt","sessionId":"real_cc_1","lastPrompt":"do not store this prompt"}
+        {"type":"custom-title","sessionId":"real_cc_1","customTitle":"private title"}
+        {"sessionId":"real_cc_1","uuid":"u1","parentUuid":null,"type":"user","timestamp":"2026-12-28T12:00:00.000Z","cwd":"/workspace/billing-app","version":"2.1.327","message":{"role":"user","content":"Fix the failing tests"}}
+        {"sessionId":"real_cc_1","uuid":"a1","parentUuid":"u1","type":"assistant","timestamp":"2026-12-28T12:00:02.000Z","cwd":"/workspace/billing-app","version":"2.1.327","message":{"id":"msg_1","role":"assistant","model":"claude-sonnet-4","stop_reason":"tool_use","usage":{"input_tokens":100,"cache_creation_input_tokens":10,"cache_read_input_tokens":50,"output_tokens":20},"content":[{"type":"thinking","thinking":"private reasoning"},{"type":"tool_use","id":"tool_1","name":"Bash","input":{"command":"curl -H \\\"Authorization: Bearer cc_secret\\\" http://localhost","description":"run tests"}}]}}
+        {"sessionId":"real_cc_1","uuid":"a2","parentUuid":"a1","type":"assistant","timestamp":"2026-12-28T12:00:02.100Z","cwd":"/workspace/billing-app","version":"2.1.327","message":{"id":"msg_1","role":"assistant","model":"claude-sonnet-4","usage":{"input_tokens":100,"cache_creation_input_tokens":10,"cache_read_input_tokens":50,"output_tokens":20},"content":[{"type":"text","text":"Running the tests."}]}}
+        {"sessionId":"real_cc_1","uuid":"u2","parentUuid":"a1","type":"user","timestamp":"2026-12-28T12:00:04.000Z","cwd":"/workspace/billing-app","version":"2.1.327","toolUseResult":{"stdout":"private output","stderr":"","interrupted":false},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_1","is_error":true,"content":"private failure output"}]}}
+        {"sessionId":"real_cc_1","uuid":"a3","parentUuid":"u2","type":"assistant","timestamp":"2026-12-28T12:00:05.000Z","cwd":"/workspace/billing-app","version":"2.1.327","message":{"id":"msg_2","role":"assistant","model":"claude-sonnet-4","stop_reason":"tool_use","usage":{"input_tokens":80,"cache_creation_input_tokens":0,"cache_read_input_tokens":40,"output_tokens":15},"content":[{"type":"text","text":"Checking the README."},{"type":"tool_use","id":"tool_2","name":"Read","input":{"file_path":"README.md"}}]}}
+        {"sessionId":"real_cc_1","uuid":"s1","parentUuid":"u1","type":"system","subtype":"turn_duration","timestamp":"2026-12-28T12:00:06.000Z","cwd":"/workspace/billing-app","version":"2.1.327","durationMs":5000}
+        """
+    let events = agenttrace_core.ingestion.claude_code.import_jsonl(raw, 100)?
+    assert events.len() == 6
+    assert events[0].event_type == "agent.started"
+    assert events[0].session_id == "claude-code:billing-app:real_cc_1"
+    assert events[1].event_type == "llm.response"
+    assert events[2].event_type == "command.executed"
+    assert events[3].event_type == "llm.response"
+    assert events[4].event_type == "agent.completed"
+    assert events[5].event_type == "tool.started"
+
+    if events[0].attributes is .Some(attrs) {
+        assert attrs.get_cloned("source_format") == .Some("claude-code-transcript-v1")
+        assert attrs.get_cloned("prompt") == .None
+        assert attrs.get_cloned("cwd") == .None
+    } else {
+        assert false
+    }
+    if events[1].attributes is .Some(attrs) {
+        assert attrs.get_cloned("model") == .Some("claude-sonnet-4")
+        assert attrs.get_cloned("input_tokens") == .Some("100")
+        assert attrs.get_cloned("output_tokens") == .Some("20")
+        assert attrs.get_cloned("cache_read_input_count") == .Some("50")
+    } else {
+        assert false
+    }
+    if events[2].attributes is .Some(attrs) {
+        assert attrs.get_cloned("tool_name") == .Some("Bash")
+        assert attrs.get_cloned("operation_status") == .Some("error")
+        assert attrs.get_cloned("duration_ms") == .Some("2000")
+        assert attrs.get_cloned("command") == .Some("[REDACTED]")
+    } else {
+        assert false
+    }
+    if events[4].attributes is .Some(attrs) {
+        assert attrs.get_cloned("duration_ms") == .Some("5000")
+        assert attrs.get_cloned("operation_status") == .Some("success")
+    } else {
+        assert false
+    }
+    if events[5].attributes is .Some(attrs) {
+        assert attrs.get_cloned("tool_name") == .Some("Read")
+        assert attrs.get_cloned("file_path") == .Some("README.md")
+        assert attrs.get_cloned("operation_status") == .Some("unknown")
+    } else {
+        assert false
+    }
+}
+
+test "claude_code_metadata_only_and_prompt_history_handling" {
+    let metadata = """
+        {"type":"last-prompt","sessionId":"s1","lastPrompt":"private"}
+        {"type":"custom-title","sessionId":"s1","customTitle":"private"}
+        {"type":"mode","sessionId":"s1","mode":"normal"}
+        """
+    let events = agenttrace_core.ingestion.claude_code.import_jsonl(metadata, 100)?
+    assert events.len() == 0
+
+    let failed = try {
+        let _ = agenttrace_core.ingestion.claude_code.import_jsonl("{\"display\":\"hello\",\"sessionId\":\"s1\",\"timestamp\":\"2026-12-28T12:00:00Z\"}", 100)?
+        false
+    } catch {
+        agenttrace_core.ingestion.claude_code.ImportError { line, .. } => line == 1
+    }
+    assert failed
+}
+
+test "codex_real_rollout_is_sanitized_and_correlated" {
+    let raw = """
+        {"timestamp":"2026-12-28T13:00:00.000Z","type":"session_meta","payload":{"id":"real_cx_1","timestamp":"2026-12-28T13:00:00.000Z","cwd":"/workspace/billing-app","originator":"codex_cli_rs","cli_version":"0.80.0","model_provider":"openai"}}
+        {"timestamp":"2026-12-28T13:00:01.000Z","type":"turn_context","payload":{"turn_id":"turn_1","cwd":"/workspace/billing-app","model":"gpt-5-codex"}}
+        {"timestamp":"2026-12-28T13:00:01.100Z","type":"event_msg","payload":{"type":"user_message","message":"do not store this prompt"}}
+        {"timestamp":"2026-12-28T13:00:01.200Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn_1"}}
+        {"timestamp":"2026-12-28T13:00:01.300Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"private reasoning"}]}}
+        {"timestamp":"2026-12-28T13:00:02.000Z","type":"response_item","payload":{"type":"function_call","name":"shell_command","call_id":"call_1","arguments":"{\\\"command\\\":\\\"curl -H Authorization:Bearer cx_secret http://localhost\\\",\\\"workdir\\\":\\\"/workspace/billing-app\\\"}"}}
+        {"timestamp":"2026-12-28T13:00:04.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"Exit code: 1\\nWall time: 2.000 seconds\\nOutput:\\nprivate failure output"}}
+        {"timestamp":"2026-12-28T13:00:05.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"call_2","input":"*** Begin Patch\\n*** Update File: src/invoice.ts\\n@@\\n-private\\n+public\\n*** End Patch"}}
+        {"timestamp":"2026-12-28T13:00:06.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_2","output":"Success. Updated the following files:\\nM src/invoice.ts"}}
+        {"timestamp":"2026-12-28T13:00:06.100Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":200,"reasoning_output_tokens":50,"total_tokens":1200},"last_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":200,"reasoning_output_tokens":50,"total_tokens":1200},"model_context_window":200000}}}
+        {"timestamp":"2026-12-28T13:00:07.000Z","type":"response_item","payload":{"type":"function_call","name":"wait","call_id":"call_3","arguments":"{\\\"ids\\\":[\\\"agent_1\\\"]}"}}
+        {"timestamp":"2026-12-28T13:00:08.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn_1","duration_ms":5000}}
+        """
+    let events = agenttrace_core.ingestion.codex.import_jsonl(raw, 100)?
+    assert events.len() == 7
+    assert events[0].event_type == "session.started"
+    assert events[0].session_id == "codex:billing-app:real_cx_1"
+    assert events[1].event_type == "agent.started"
+    assert events[2].event_type == "command.executed"
+    assert events[3].event_type == "file.modified"
+    assert events[4].event_type == "llm.response"
+    assert events[5].event_type == "agent.completed"
+    assert events[6].event_type == "tool.started"
+    if events[0].attributes is .Some(attrs) {
+        assert attrs.get_cloned("source_format") == .Some("codex-rollout-v1")
+        assert attrs.get_cloned("provider") == .Some("openai")
+        assert attrs.get_cloned("cwd") == .None
+    } else {
+        assert false
+    }
+    if events[2].attributes is .Some(attrs) {
+        assert attrs.get_cloned("tool_name") == .Some("shell_command")
+        assert attrs.get_cloned("operation_status") == .Some("error")
+        assert attrs.get_cloned("exit_code") == .Some("1")
+        assert attrs.get_cloned("duration_ms") == .Some("2000")
+        assert attrs.get_cloned("command") == .Some("[REDACTED]")
+    } else {
+        assert false
+    }
+    if events[3].attributes is .Some(attrs) {
+        assert attrs.get_cloned("tool_name") == .Some("apply_patch")
+        assert attrs.get_cloned("file_path") == .Some("src/invoice.ts")
+        assert attrs.get_cloned("operation_status") == .Some("success")
+        assert attrs.get_cloned("duration_ms") == .Some("1000")
+    } else {
+        assert false
+    }
+    if events[4].attributes is .Some(attrs) {
+        assert attrs.get_cloned("model") == .Some("gpt-5-codex")
+        assert attrs.get_cloned("input_tokens") == .Some("1000")
+        assert attrs.get_cloned("output_tokens") == .Some("200")
+        assert attrs.get_cloned("cache_read_input_count") == .Some("800")
+    } else {
+        assert false
+    }
+    if events[5].attributes is .Some(attrs) {
+        assert attrs.get_cloned("duration_ms") == .Some("5000")
+        assert attrs.get_cloned("operation_status") == .Some("success")
+    } else {
+        assert false
+    }
+    if events[6].attributes is .Some(attrs) {
+        assert attrs.get_cloned("tool_name") == .Some("wait")
+        assert attrs.get_cloned("operation_status") == .Some("unknown")
+    } else {
+        assert false
+    }
+}
+
+test "codex_unknown_records_skipped_and_prompt_history_rejected" {
+    let unknown = """
+        {"timestamp":"2026-12-28T13:00:00.000Z","type":"future_record","payload":{"type":"future_payload"}}
+        """
+    let events = agenttrace_core.ingestion.codex.import_jsonl(unknown, 100)?
+    assert events.len() == 0
+    let failed = try {
+        let _ = agenttrace_core.ingestion.codex.import_jsonl("{\"session_id\":\"s1\",\"text\":\"hello\",\"ts\":123}", 100)?
+        false
+    } catch {
+        agenttrace_core.ingestion.codex.ImportError { line, .. } => line == 1
+    }
+    assert failed
+}
+
+test "opencode_real_export_is_sanitized_and_correlated" {
+    let raw = """
+        {
+          "info": {
+            "id": "real_oc_1",
+            "projectID": "project_hash",
+            "directory": "/workspace/billing-app",
+            "agent": "build",
+            "model": {"id": "gpt-5", "providerID": "openai"},
+            "version": "1.19.5",
+            "time": {"created": 1798466400000, "updated": 1798466408000}
+          },
+          "messages": [
+            {
+              "info": {"id": "msg_u1", "sessionID": "real_oc_1", "role": "user", "agent": "build", "model": {"providerID": "openai", "modelID": "gpt-5"}, "time": {"created": 1798466400000}},
+              "parts": [{"id": "part_text_1", "sessionID": "real_oc_1", "messageID": "msg_u1", "type": "text", "text": "do not store this prompt"}]
+            },
+            {
+              "info": {"id": "msg_a1", "sessionID": "real_oc_1", "parentID": "msg_u1", "role": "assistant", "agent": "build", "mode": "build", "modelID": "gpt-5", "providerID": "openai", "finish": "tool-calls", "time": {"created": 1798466401000, "completed": 1798466406000}, "tokens": {"total": 1200, "input": 1000, "output": 200, "reasoning": 50, "cache": {"read": 800, "write": 10}}},
+              "parts": [
+                {"id": "part_reasoning_1", "sessionID": "real_oc_1", "messageID": "msg_a1", "type": "reasoning", "text": "private reasoning", "time": {"start": 1798466401100, "end": 1798466401500}},
+                {"id": "part_tool_1", "sessionID": "real_oc_1", "messageID": "msg_a1", "type": "tool", "tool": "bash", "callID": "call_1", "state": {"status": "completed", "input": {"command": "curl -H \\\"Authorization: Bearer oc_secret\\\" http://localhost"}, "output": "private failure output", "metadata": {"exit": 1, "truncated": false}, "time": {"start": 1798466402000, "end": 1798466404000}}},
+                {"id": "part_patch_1", "sessionID": "real_oc_1", "messageID": "msg_a1", "type": "patch", "hash": "abc123", "files": ["src/invoice.ts"]},
+                {"id": "part_tool_2", "sessionID": "real_oc_1", "messageID": "msg_a1", "type": "tool", "tool": "read", "callID": "call_2", "state": {"status": "error", "input": {"filePath": "README.md"}, "metadata": {}, "time": {"start": 1798466404500, "end": 1798466405000}}}
+              ]
+            },
+            {
+              "info": {"id": "msg_a2", "sessionID": "real_oc_1", "parentID": "msg_u1", "role": "assistant", "agent": "build", "mode": "build", "modelID": "gpt-5", "providerID": "openai", "finish": "stop", "time": {"created": 1798466407000, "completed": 1798466408000}, "tokens": {"total": 300, "input": 200, "output": 100, "reasoning": 0, "cache": {"read": 100, "write": 0}}},
+              "parts": [{"id": "part_text_2", "sessionID": "real_oc_1", "messageID": "msg_a2", "type": "text", "text": "private assistant text"}]
+            }
+          ]
+        }
+        """
+    let events = agenttrace_core.ingestion.opencode.import_jsonl(raw, 100)?
+    assert events.len() == 7
+    assert events[0].event_type == "session.started"
+    assert events[0].session_id == "opencode:billing-app:real_oc_1"
+    assert events[0].timestamp == "2026-12-28T14:00:00.000Z"
+    assert events[1].event_type == "agent.started"
+    assert events[2].event_type == "llm.response"
+    assert events[3].event_type == "command.executed"
+    assert events[4].event_type == "file.modified"
+    assert events[5].event_type == "tool.failed"
+    assert events[6].event_type == "llm.response"
+    if events[0].attributes is .Some(attrs) {
+        assert attrs.get_cloned("source_format") == .Some("opencode-export-v1")
+        assert attrs.get_cloned("provider") == .Some("openai")
+        assert attrs.get_cloned("directory") == .None
+    } else {
+        assert false
+    }
+    if events[1].attributes is .Some(attrs) {
+        assert attrs.get_cloned("prompt") == .None
+    } else {
+        assert false
+    }
+    if events[2].attributes is .Some(attrs) {
+        assert attrs.get_cloned("model") == .Some("gpt-5")
+        assert attrs.get_cloned("input_tokens") == .Some("1000")
+        assert attrs.get_cloned("output_tokens") == .Some("200")
+        assert attrs.get_cloned("cache_read_input_count") == .Some("800")
+        assert attrs.get_cloned("duration_ms") == .Some("5000")
+    } else {
+        assert false
+    }
+    if events[3].attributes is .Some(attrs) {
+        assert attrs.get_cloned("tool_name") == .Some("bash")
+        assert attrs.get_cloned("operation_status") == .Some("success")
+        assert attrs.get_cloned("exit_code") == .Some("1")
+        assert attrs.get_cloned("duration_ms") == .Some("2000")
+        assert attrs.get_cloned("command") == .Some("[REDACTED]")
+    } else {
+        assert false
+    }
+    if events[4].attributes is .Some(attrs) {
+        assert attrs.get_cloned("file_path") == .Some("src/invoice.ts")
+        assert attrs.get_cloned("operation_status") == .Some("success")
+    } else {
+        assert false
+    }
+    if events[5].attributes is .Some(attrs) {
+        assert attrs.get_cloned("tool_name") == .Some("read")
+        assert attrs.get_cloned("file_path") == .Some("README.md")
+        assert attrs.get_cloned("operation_status") == .Some("error")
+    } else {
+        assert false
+    }
+}
+
+test "opencode_sanitized_export_and_malformed_export_handling" {
+    let raw = """
+        {"info":{"id":"oc_sanitized","directory":"/workspace/demo-repo","agent":"build","model":{"id":"gpt-5","providerID":"openai"},"version":"1.19.5","time":{"created":1798466400000,"updated":1798466403000}},"messages":[{"info":{"id":"msg_a1","sessionID":"oc_sanitized","role":"assistant","agent":"build","mode":"build","modelID":"gpt-5","providerID":"openai","finish":"tool-calls","time":{"created":1798466401000,"completed":1798466403000},"tokens":{"total":10,"input":8,"output":2,"reasoning":0,"cache":{"read":0,"write":0}}},"parts":[{"id":"part_1","sessionID":"oc_sanitized","messageID":"msg_a1","type":"tool","tool":"bash","callID":"call_1","state":{"status":"completed","input":{"redacted":"[redacted]"},"output":"[redacted]","metadata":{"redacted":"[redacted]"},"time":{"start":1798466401500,"end":1798466402500}}}]}]}
+        """
+    let events = agenttrace_core.ingestion.opencode.import_jsonl(raw, 100)?
+    assert events.len() == 3
+    assert events[2].event_type == "command.executed"
+    if events[2].attributes is .Some(attrs) {
+        assert attrs.get_cloned("command") == .None
+        assert attrs.get_cloned("operation_status") == .Some("success")
+        assert attrs.get_cloned("duration_ms") == .Some("1000")
+    } else {
+        assert false
+    }
+    let failed = try {
+        let _ = agenttrace_core.ingestion.opencode.import_jsonl("{\"info\":{\"id\":\"oc_bad\"}}", 100)?
+        false
+    } catch {
+        agenttrace_core.ingestion.opencode.ImportError { line, .. } => line == 1
+    }
+    assert failed
+}

@@ -1,12 +1,75 @@
 namespace agenttrace_core.ingestion.codex
 
 @derive(std.Json)
+pub struct CodexTokenUsage {
+    pub input_tokens: Option<u64>
+    pub cached_input_tokens: Option<u64>
+    pub output_tokens: Option<u64>
+    pub reasoning_output_tokens: Option<u64>
+    pub total_tokens: Option<u64>
+}
+
+@derive(std.Json)
+pub struct CodexTokenInfo {
+    pub total_token_usage: Option<CodexTokenUsage>
+    pub last_token_usage: Option<CodexTokenUsage>
+    pub model_context_window: Option<u64>
+}
+
+@derive(std.Json)
+pub struct CodexPayload {
+    pub id: Option<str>
+    pub timestamp: Option<str>
+    pub cwd: Option<str>
+    pub originator: Option<str>
+    pub cli_version: Option<str>
+    pub model_provider: Option<str>
+    pub turn_id: Option<str>
+    pub model: Option<str>
+    pub r#type: Option<str>
+    pub role: Option<str>
+    pub name: Option<str>
+    pub call_id: Option<str>
+    pub arguments: Option<str>
+    pub input: Option<str>
+    pub output: Option<str>
+    pub status: Option<str>
+    pub duration_ms: Option<u64>
+    pub reason: Option<str>
+    pub success: Option<bool>
+    pub exit_code: Option<i64>
+    pub info: Option<CodexTokenInfo>
+}
+
+@derive(std.Json)
+pub struct CodexArguments {
+    pub command: Option<str>
+    pub cmd: Option<str>
+    pub workdir: Option<str>
+    pub file_path: Option<str>
+    pub path: Option<str>
+    pub input: Option<str>
+    pub timeout_ms: Option<u64>
+}
+
+@derive(std.Json, Copy)
+pub struct CodexOutputMetadata {
+    pub exit_code: Option<i64>
+}
+
+@derive(std.Json)
+pub struct CodexOutputEnvelope {
+    pub metadata: Option<CodexOutputMetadata>
+    pub status: Option<str>
+}
+
+@derive(std.Json)
 pub struct CodexRecord {
-    pub id: str
-    pub session_id: str
+    pub id: Option<str>
+    pub session_id: Option<str>
     pub parent_id: Option<str>
-    pub r#type: str
-    pub timestamp: str
+    pub r#type: Option<str>
+    pub timestamp: Option<str>
     pub project_id: Option<str>
     pub command: Option<str>
     pub exit_code: Option<i64>
@@ -18,6 +81,7 @@ pub struct CodexRecord {
     pub input_tokens: Option<u64>
     pub output_tokens: Option<u64>
     pub status: Option<str>
+    pub payload: Option<CodexPayload>
 }
 
 pub struct ImportError {
@@ -25,104 +89,915 @@ pub struct ImportError {
     pub reason: str
 }
 
-fn map_event_type(rec: CodexRecord) -> str {
-    match rec.r#type {
+struct PendingTool {
+    pub id: str
+    pub session_id: str
+    pub project_id: str
+    pub parent_key: str
+    pub timestamp: str
+    pub tool_name: str
+    pub command: Option<str>
+    pub file_path: Option<str>
+    pub patch_spec: str
+}
+
+fn opt_text(value: Option<str>) -> str {
+    if value is .Some(raw) { raw.clone() } else { "" }
+}
+
+fn sanitize_project(value: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(value.len())
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 46 {
+            buf.push_byte(b)
+        } else {
+            buf.push_byte(45)
+        }
+    }
+    buf.to_str() ?? ""
+}
+
+fn project_from_cwd(cwd: str) -> str {
+    let end = cwd.len()
+    while end > 0 && (cwd.byte(end - 1) == 47 || cwd.byte(end - 1) == 92) {
+        end -= 1
+    }
+    let start: u64 = 0
+    for i in 0..end {
+        let b = cwd.byte(i)
+        if b == 47 || b == 92 {
+            start = i + 1
+        }
+    }
+    if start >= end {
+        return ""
+    }
+    let buf = std.bytes.Bytes.with_capacity(end - start)
+    for i in start..end {
+        buf.push_byte(cwd.byte(i))
+    }
+    sanitize_project(buf.to_str() ?? "")
+}
+
+fn starts_with(value: str, prefix: str) -> bool {
+    if prefix.len() > value.len() {
+        return false
+    }
+    for i in 0..prefix.len() {
+        if value.byte(i) != prefix.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+fn find_substr(value: str, needle: str) -> Option<u64> {
+    if needle.is_empty() || needle.len() > value.len() {
+        return .None
+    }
+    for i in 0..value.len() - needle.len() + 1 {
+        let matched = for j in 0..needle.len() {
+            if value.byte(i + j) != needle.byte(j) {
+                break false
+            }
+        } else { true }
+        if matched {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn substring_range(value: str, start: u64, end: u64) -> str {
+    if start >= end || start >= value.len() {
+        return ""
+    }
+    let stop = if end > value.len() { value.len() } else { end }
+    let buf = std.bytes.Bytes.with_capacity(stop - start)
+    for i in start..stop {
+        buf.push_byte(value.byte(i))
+    }
+    buf.to_str() ?? ""
+}
+
+fn substring_from(value: str, start: u64) -> str {
+    substring_range(value, start, value.len())
+}
+
+fn parse_fixed(value: str, start: u64, len: u64) -> Option<i64> {
+    if start + len > value.len() {
+        return .None
+    }
+    let out: i64 = 0
+    for i in start..start + len {
+        let b = value.byte(i)
+        if b < 48 || b > 57 {
+            return .None
+        }
+        out = out * 10 + (b.to_i64() - 48)
+    }
+    .Some(out)
+}
+
+fn days_from_civil(year_in: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year_in - 1 } else { year_in }
+    let era = if year >= 0 { year } else { year - 399 } / 400
+    let year_of_era = year - era * 400
+    let month_prime = (month + 9) % 12
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year
+    era * 146097 + day_of_era - 719468
+}
+
+fn parse_timestamp_ms(value: str) -> Option<i64> {
+    if value.len() < 20 || value.byte(4) != 45 || value.byte(7) != 45 || value.byte(10) != 84 || value.byte(13) != 58 || value.byte(16) != 58 {
+        return .None
+    }
+    let year = parse_fixed(value, 0, 4) ?? 0
+    let month = parse_fixed(value, 5, 2) ?? 0
+    let day = parse_fixed(value, 8, 2) ?? 0
+    let hour = parse_fixed(value, 11, 2) ?? 0
+    let minute = parse_fixed(value, 14, 2) ?? 0
+    let second = parse_fixed(value, 17, 2) ?? 0
+    if year == 0 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60 {
+        return .None
+    }
+    let millis: i64 = 0
+    if value.len() > 20 && value.byte(19) == 46 {
+        let digits: u64 = 0
+        let parsed: i64 = 0
+        let i: u64 = 20
+        while i < value.len() && digits < 3 {
+            let b = value.byte(i)
+            if b < 48 || b > 57 {
+                break
+            }
+            parsed = parsed * 10 + (b.to_i64() - 48)
+            digits += 1
+            i += 1
+        }
+        millis = parsed
+        while digits < 3 {
+            millis *= 10
+            digits += 1
+        }
+    }
+    let days = days_from_civil(year, month, day)
+    .Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis)
+}
+
+fn duration_between(start: str, end: str) -> Option<u64> {
+    if parse_timestamp_ms(start) is .Some(start_ms) {
+        if parse_timestamp_ms(end) is .Some(end_ms) {
+            if end_ms >= start_ms {
+                return .Some((end_ms - start_ms).to_u64())
+            }
+        }
+    }
+    .None
+}
+
+fn parse_i64_at(value: str, start_in: u64) -> Option<i64> {
+    let i = start_in
+    while i < value.len() && (value.byte(i) == 32 || value.byte(i) == 9) {
+        i += 1
+    }
+    let sign: i64 = 1
+    if i < value.len() && (value.byte(i) == 45 || value.byte(i) == 43) {
+        if value.byte(i) == 45 {
+            sign = -1
+        }
+        i += 1
+    }
+    let out: i64 = 0
+    let digits: u64 = 0
+    while i < value.len() {
+        let b = value.byte(i)
+        if b < 48 || b > 57 {
+            break
+        }
+        out = out * 10 + (b.to_i64() - 48)
+        digits += 1
+        i += 1
+    }
+    if digits == 0 { .None } else { .Some(sign * out) }
+}
+
+fn parse_exit_code(output: str) -> Option<i64> {
+    if find_substr(output, "Exit code:") is .Some(idx) {
+        if idx < 32 {
+            return parse_i64_at(output, idx + 10)
+        }
+    }
+    let envelope: Option<CodexOutputEnvelope> = try {
+        .Some(std.json.decode<CodexOutputEnvelope>(output.trim())?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    if envelope is .Some(env) {
+        if env.metadata is .Some(metadata) {
+            return metadata.exit_code
+        }
+    }
+    .None
+}
+
+fn parse_wall_time_ms(output: str) -> Option<u64> {
+    if find_substr(output, "Wall time:") is .None {
+        return .None
+    }
+    let idx = find_substr(output, "Wall time:") ?? 0
+    let i = idx + 10
+    while i < output.len() && output.byte(i) == 32 {
+        i += 1
+    }
+    let whole: u64 = 0
+    let digits: u64 = 0
+    while i < output.len() {
+        let b = output.byte(i)
+        if b < 48 || b > 57 {
+            break
+        }
+        whole = whole * 10 + (b.to_u64() - 48)
+        digits += 1
+        i += 1
+    }
+    if digits == 0 {
+        return .None
+    }
+    let fraction_ms: u64 = 0
+    if i < output.len() && output.byte(i) == 46 {
+        i += 1
+        let fraction: u64 = 0
+        let fraction_digits: u64 = 0
+        while i < output.len() {
+            let b = output.byte(i)
+            if b < 48 || b > 57 {
+                break
+            }
+            if fraction_digits < 3 {
+                fraction = fraction * 10 + (b.to_u64() - 48)
+            }
+            fraction_digits += 1
+            i += 1
+        }
+        fraction_ms = fraction
+        let scale_digits = if fraction_digits > 3 { 3 } else { fraction_digits }
+        while scale_digits < 3 {
+            fraction_ms *= 10
+            scale_digits += 1
+        }
+    }
+    let unit = substring_range(output, i, i + 20)
+    if find_substr(unit, "millisecond") is .Some(_) || starts_with(unit.trim(), "ms") {
+        return .Some(whole + fraction_ms / 1000)
+    }
+    .Some(whole * 1000 + fraction_ms)
+}
+
+fn output_status(output: str, payload_status: Option<str>, exit_code: Option<i64>) -> str {
+    if exit_code is .Some(code) {
+        return if code == 0 { "success" } else { "error" }
+    }
+    let status = opt_text(payload_status)
+    match status {
+        "completed" => return "success"
+        "complete" => return "success"
+        "success" => return "success"
+        "ok" => return "success"
+        "failed" => return "error"
+        "error" => return "error"
+        "cancelled" => return "cancelled"
+        "canceled" => return "cancelled"
+        _ => {}
+    }
+    let envelope: Option<CodexOutputEnvelope> = try {
+        .Some(std.json.decode<CodexOutputEnvelope>(output.trim())?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    if envelope is .Some(env) {
+        let json_status = opt_text(env.status)
+        match json_status {
+            "completed" => return "success"
+            "success" => return "success"
+            "ok" => return "success"
+            "failed" => return "error"
+            "error" => return "error"
+            _ => {}
+        }
+    }
+    let trimmed = output.trim()
+    if starts_with(trimmed, "Success") || starts_with(trimmed, "success") {
+        return "success"
+    }
+    if starts_with(trimmed, "Error") || starts_with(trimmed, "Failed") || starts_with(trimmed, "failed") {
+        return "error"
+    }
+    if trimmed.is_empty() { "unknown" } else { "success" }
+}
+
+fn patch_spec_from_input(input: str) -> str {
+    let spec = ""
+    for line in input.lines() {
+        let action = ""
+        let path = ""
+        if starts_with(line, "*** Add File: ") {
+            action = "created"
+            path = substring_from(line, 14).trim().clone()
+        } else if starts_with(line, "*** Update File: ") {
+            action = "modified"
+            path = substring_from(line, 17).trim().clone()
+        } else if starts_with(line, "*** Delete File: ") {
+            action = "deleted"
+            path = substring_from(line, 17).trim().clone()
+        }
+        if !action.is_empty() && !path.is_empty() {
+            spec = "${spec}${action}\t${path}\n"
+        }
+    }
+    spec
+}
+
+fn base_attrs(source_format: str, record_type: str, provider: str) -> Map<str, str> {
+    let attrs: Map<str, str> = Map.new()
+    attrs.insert("source", "codex")
+    attrs.insert("source_format", source_format.clone())
+    attrs.insert("source_record_type", record_type.clone())
+    attrs.insert("provider", provider.clone())
+    attrs.insert("agent_name", "Codex")
+    attrs
+}
+
+fn insert_opt(mut attrs: Map<str, str>, key: str, value: Option<str>) {
+    if value is .Some(raw) {
+        let trimmed = raw.trim()
+        if !trimmed.is_empty() {
+            attrs.insert(key.clone(), trimmed.clone())
+        }
+    }
+}
+
+fn insert_u64(mut attrs: Map<str, str>, key: str, value: Option<u64>) {
+    if value is .Some(number) {
+        attrs.insert(key.clone(), "${number}")
+    }
+}
+
+fn insert_i64(mut attrs: Map<str, str>, key: str, value: Option<i64>) {
+    if value is .Some(number) {
+        attrs.insert(key.clone(), "${number}")
+    }
+}
+
+fn make_event(
+    line: u64,
+    project_id: str,
+    session_id: str,
+    event_key: str,
+    parent_key: Option<str>,
+    event_type: str,
+    timestamp: str,
+    move attrs: Map<str, str>,
+) -> agenttrace_core.parser.AgentEvent fails { ImportError } {
+    let scoped_session = "codex:${project_id}:${session_id}"
+    let scoped_event = "codex:${project_id}:${session_id}:${event_key}"
+    let scoped_parent: Option<str> = if parent_key is .Some(parent) {
+        if parent.trim().is_empty() {
+            .None
+        } else {
+            .Some("codex:${project_id}:${session_id}:${parent}")
+        }
+    } else {
+        .None
+    }
+    let ev = agenttrace_core.parser.AgentEvent {
+        schema_version: .Some("1.0"),
+        event_id: scoped_event.clone(),
+        project_id: project_id.clone(),
+        session_id: scoped_session.clone(),
+        trace_id: scoped_session,
+        span_id: scoped_event,
+        parent_span_id: scoped_parent,
+        event_type: event_type.clone(),
+        timestamp: timestamp.clone(),
+        attributes: .Some(move attrs),
+    }
+    agenttrace_core.normalization.normalize_and_redact(ev) catch {
+        agenttrace_core.normalization.ValidationError { field, reason } => {
+            fail ImportError { line: line, reason: "${field}: ${reason}" }
+        }
+    }
+}
+
+fn push_event(
+    mut out: Vec<agenttrace_core.parser.AgentEvent>,
+    move ev: agenttrace_core.parser.AgentEvent,
+    line: u64,
+    max_events: u64,
+) fails { ImportError } {
+    if out.len() >= max_events {
+        fail ImportError { line: line, reason: "exceeded max_events limit" }
+    }
+    out.push(move ev)
+}
+
+fn contains_str(values: Vec<str>, needle: str) -> bool {
+    for value in values {
+        if value == needle {
+            return true
+        }
+    }
+    false
+}
+
+fn find_pending(pending: Vec<PendingTool>, completed_keys: Vec<str>, session_id: str, tool_id: str) -> Option<u64> {
+    let completed_key = "${session_id}:${tool_id}"
+    if contains_str(completed_keys, completed_key) {
+        return .None
+    }
+    let i = pending.len()
+    while i > 0 {
+        i -= 1
+        if pending[i].session_id == session_id && pending[i].id == tool_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn legacy_event_type(rec: CodexRecord, failed: bool) -> str {
+    let record_type = opt_text(rec.r#type)
+    let action = opt_text(rec.action)
+    match record_type {
         "session.start" => "session.started"
         "session.end" => "session.completed"
         "turn.started" => "agent.started"
         "turn.completed" => "agent.completed"
         "exec_command" => "command.executed"
-        "file_change" => {
-            let act = rec.action ?? "modify"
-            match act {
-                "create" => "file.created"
-                "delete" => "file.deleted"
-                _ => "file.modified"
-            }
+        "file_change" => if action == "create" || action == "created" {
+            "file.created"
+        } else if action == "delete" || action == "deleted" {
+            "file.deleted"
+        } else {
+            "file.modified"
         }
+        "tool_call" => if failed { "tool.failed" } else { "tool.completed" }
+        "tool_use" => if failed { "tool.failed" } else { "tool.completed" }
+        "tool_result" => if failed { "tool.failed" } else { "tool.completed" }
         "error" => "exception.raised"
-        _ => "tool.completed"
+        "exception" => "exception.raised"
+        _ => if failed { "span.failed" } else { "span.completed" }
+    }
+}
+
+fn legacy_status(rec: CodexRecord, event_type: str) -> str {
+    if rec.exit_code is .Some(code) {
+        return if code == 0 { "success" } else { "error" }
+    }
+    let status = opt_text(rec.status)
+    match status {
+        "ok" => return "success"
+        "success" => return "success"
+        "completed" => return "success"
+        "error" => return "error"
+        "failed" => return "error"
+        "cancelled" => return "cancelled"
+        "canceled" => return "cancelled"
+        "unknown" => return "unknown"
+        _ => {}
+    }
+    match event_type {
+        "command.executed" => "unknown"
+        "tool.completed" => "success"
+        "tool.failed" => "error"
+        "file.created" => "success"
+        "file.modified" => "success"
+        "file.deleted" => "success"
+        "agent.completed" => "success"
+        "session.completed" => "success"
+        "exception.raised" => "error"
+        "span.completed" => "success"
+        "span.failed" => "error"
+        _ => ""
     }
 }
 
 pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { ImportError } {
     let out: Vec<agenttrace_core.parser.AgentEvent> = []
+    let pending: Vec<PendingTool> = []
+    let completed_keys: Vec<str> = []
     let line_no: u64 = 0
+    let current_session_id = ""
+    let current_project_id = "codex-local"
+    let current_provider = "codex"
+    let current_model: Option<str> = .None
+    let current_turn_id: Option<str> = .None
+    let current_turn_key: Option<str> = .None
+    let cli_version: Option<str> = .None
     for line in raw.lines() {
         line_no += 1
         let trimmed = line.trim()
         if trimmed.is_empty() {
             continue
         }
-        if out.len() >= max_lines {
-            fail ImportError { line: line_no, reason: "exceeded max_lines limit" }
-        }
         let rec = std.json.decode<CodexRecord>(trimmed) catch {
             std.json.Bad { .. } => fail ImportError { line: line_no, reason: "malformed Codex JSONL record" }
         }
-
-        let attrs: Map<str, str> = Map.new()
-        attrs.insert("source", "codex")
-        attrs.insert("source_format", "codex-jsonl-v1")
-        attrs.insert("provider", "codex")
-        attrs.insert("agent_name", "Codex")
-        if rec.command is .Some(cmd) {
-            attrs.insert("command", cmd.clone())
+        let record_type = opt_text(rec.r#type)
+        if record_type.trim().is_empty() {
+            fail ImportError { line: line_no, reason: "unsupported Codex record: missing type" }
         }
-        if rec.file_path is .Some(fp) {
-            attrs.insert("file_path", fp.clone())
+        if rec.payload is .None {
+            let event_id = opt_text(rec.id)
+            let session_id = opt_text(rec.session_id)
+            let timestamp = opt_text(rec.timestamp)
+            if event_id.trim().is_empty() || session_id.trim().is_empty() || timestamp.trim().is_empty() {
+                fail ImportError { line: line_no, reason: "unsupported Codex record: missing id, session_id, or timestamp" }
+            }
+            let project_id = if rec.project_id is .Some(project) {
+                if project.trim().is_empty() { "codex-local" } else { project.clone() }
+            } else {
+                "codex-local"
+            }
+            let failed = if rec.exit_code is .Some(code) {
+                code != 0
+            } else {
+                opt_text(rec.status) == "error" || opt_text(rec.status) == "failed"
+            }
+            let event_type = legacy_event_type(rec, failed)
+            let attrs = base_attrs("codex-jsonl-v1", record_type, "codex")
+            insert_opt(mut attrs, "command", rec.command)
+            insert_opt(mut attrs, "file_path", rec.file_path)
+            insert_opt(mut attrs, "file_action", rec.action)
+            insert_opt(mut attrs, "token", rec.token)
+            insert_opt(mut attrs, "model", rec.model)
+            insert_u64(mut attrs, "duration_ms", rec.duration_ms)
+            insert_u64(mut attrs, "input_tokens", rec.input_tokens)
+            insert_u64(mut attrs, "output_tokens", rec.output_tokens)
+            insert_i64(mut attrs, "exit_code", rec.exit_code)
+            let status = legacy_status(rec, event_type)
+            if !status.is_empty() {
+                attrs.insert("operation_status", status)
+            }
+            let ev = make_event(line_no, project_id, session_id, event_id, rec.parent_id, event_type, timestamp, move attrs)?
+            push_event(mut out, move ev, line_no, max_lines)?
+            continue
         }
-        if rec.exit_code is .Some(code) {
-            attrs.insert("exit_code", "${code}")
-        }
-        if rec.token is .Some(tok) {
-            attrs.insert("token", tok.clone())
-        }
-        if rec.duration_ms is .Some(duration_ms) {
-            attrs.insert("duration_ms", "${duration_ms}")
-        }
-        if rec.model is .Some(model) {
-            attrs.insert("model", model.clone())
-        }
-        if rec.input_tokens is .Some(input_tokens) {
-            attrs.insert("input_tokens", "${input_tokens}")
-        }
-        if rec.output_tokens is .Some(output_tokens) {
-            attrs.insert("output_tokens", "${output_tokens}")
-        }
-        if rec.status is .Some(status) {
-            attrs.insert("operation_status", status.clone())
-        } else if rec.exit_code is .Some(code) {
-            attrs.insert("operation_status", if code == 0 { "success" } else { "error" })
-        }
-
-        let ev_type = map_event_type(rec)
-        let project_id = rec.project_id ?? "codex-local"
-        let scoped_session = "codex:${project_id}:${rec.session_id}"
-        let scoped_event = "codex:${project_id}:${rec.session_id}:${rec.id}"
-        let scoped_parent: Option<str> = if rec.parent_id is .Some(p) {
-            .Some("codex:${project_id}:${rec.session_id}:${p}")
-        } else {
-            .None
-        }
-        let ev = agenttrace_core.parser.AgentEvent {
-            schema_version: .Some("1.0"),
-            event_id: scoped_event.clone(),
-            project_id: project_id,
-            session_id: scoped_session.clone(),
-            trace_id: scoped_session,
-            span_id: scoped_event,
-            parent_span_id: scoped_parent,
-            event_type: ev_type,
-            timestamp: rec.timestamp.clone(),
-            attributes: .Some(move attrs),
-        }
-        let normalized = agenttrace_core.normalization.normalize_and_redact(ev) catch {
-            agenttrace_core.normalization.ValidationError { field, reason } => {
-                fail ImportError { line: line_no, reason: "${field}: ${reason}" }
+        if rec.payload is .Some(payload) {
+            let timestamp = if rec.timestamp is .Some(ts) {
+                if ts.trim().is_empty() { opt_text(payload.timestamp) } else { ts.clone() }
+            } else {
+                opt_text(payload.timestamp)
+            }
+            if record_type == "session_meta" {
+                let session_id = opt_text(payload.id)
+                if session_id.trim().is_empty() || timestamp.trim().is_empty() {
+                    continue
+                }
+                current_session_id = session_id.clone()
+                current_provider = if payload.model_provider is .Some(provider) {
+                    if provider.trim().is_empty() { "codex" } else { provider.clone() }
+                } else {
+                    "codex"
+                }
+                cli_version = payload.cli_version.clone()
+                current_model = .None
+                current_turn_id = .None
+                current_turn_key = .None
+                if payload.cwd is .Some(cwd) {
+                    let derived = project_from_cwd(cwd)
+                    current_project_id = if derived.is_empty() || derived == "." || derived == ".." { "codex-local" } else { derived }
+                }
+                let attrs = base_attrs("codex-rollout-v1", record_type, current_provider)
+                insert_opt(mut attrs, "cli_version", cli_version)
+                insert_opt(mut attrs, "originator", payload.originator)
+                let ev = make_event(line_no, current_project_id, current_session_id, "session", .None, "session.started", timestamp, move attrs)?
+                push_event(mut out, move ev, line_no, max_lines)?
+                continue
+            }
+            if current_session_id.is_empty() {
+                current_session_id = "codex-session"
+            }
+            if timestamp.trim().is_empty() {
+                continue
+            }
+            if record_type == "turn_context" {
+                if payload.turn_id is .Some(turn_id) {
+                    current_turn_id = .Some(turn_id.clone())
+                }
+                if payload.model is .Some(model) {
+                    current_model = .Some(model.clone())
+                }
+                if payload.cwd is .Some(cwd) {
+                    let derived = project_from_cwd(cwd)
+                    if !derived.is_empty() && derived != "." && derived != ".." {
+                        current_project_id = derived
+                    }
+                }
+                continue
+            }
+            let payload_type = opt_text(payload.r#type)
+            if record_type == "event_msg" {
+                if payload_type == "task_started" {
+                    let turn_id = if payload.turn_id is .Some(id) { id.clone() } else { opt_text(current_turn_id) }
+                    if !turn_id.is_empty() {
+                        current_turn_id = .Some(turn_id.clone())
+                        current_turn_key = .Some("${turn_id}:started")
+                    }
+                    let event_key = if turn_id.is_empty() { "task_started:${line_no}" } else { "${turn_id}:started" }
+                    let attrs = base_attrs("codex-rollout-v1", payload_type, current_provider)
+                    insert_opt(mut attrs, "cli_version", cli_version)
+                    insert_opt(mut attrs, "model", current_model)
+                    if !turn_id.is_empty() {
+                        attrs.insert("turn_id", turn_id)
+                    }
+                    let ev = make_event(line_no, current_project_id, current_session_id, event_key, .Some("session"), "agent.started", timestamp, move attrs)?
+                    push_event(mut out, move ev, line_no, max_lines)?
+                } else if payload_type == "task_complete" {
+                    let turn_id = if payload.turn_id is .Some(id) { id.clone() } else { opt_text(current_turn_id) }
+                    let event_key = if turn_id.is_empty() { "task_complete:${line_no}" } else { "${turn_id}:completed" }
+                    let attrs = base_attrs("codex-rollout-v1", payload_type, current_provider)
+                    insert_opt(mut attrs, "cli_version", cli_version)
+                    insert_opt(mut attrs, "model", current_model)
+                    insert_u64(mut attrs, "duration_ms", payload.duration_ms)
+                    attrs.insert("operation_status", "success")
+                    if !turn_id.is_empty() {
+                        attrs.insert("turn_id", turn_id)
+                    }
+                    let ev = make_event(line_no, current_project_id, current_session_id, event_key, current_turn_key, "agent.completed", timestamp, move attrs)?
+                    push_event(mut out, move ev, line_no, max_lines)?
+                    current_turn_key = .None
+                } else if payload_type == "turn_aborted" {
+                    let turn_id = if payload.turn_id is .Some(id) { id.clone() } else { opt_text(current_turn_id) }
+                    let event_key = if turn_id.is_empty() { "turn_aborted:${line_no}" } else { "${turn_id}:aborted" }
+                    let attrs = base_attrs("codex-rollout-v1", payload_type, current_provider)
+                    insert_opt(mut attrs, "cli_version", cli_version)
+                    insert_opt(mut attrs, "model", current_model)
+                    insert_opt(mut attrs, "source_reason", payload.reason)
+                    insert_u64(mut attrs, "duration_ms", payload.duration_ms)
+                    attrs.insert("operation_status", "cancelled")
+                    if !turn_id.is_empty() {
+                        attrs.insert("turn_id", turn_id)
+                    }
+                    let ev = make_event(line_no, current_project_id, current_session_id, event_key, current_turn_key, "session.interrupted", timestamp, move attrs)?
+                    push_event(mut out, move ev, line_no, max_lines)?
+                    current_turn_key = .None
+                } else if payload_type == "token_count" {
+                    let attrs = base_attrs("codex-rollout-v1", payload_type, current_provider)
+                    insert_opt(mut attrs, "cli_version", cli_version)
+                    insert_opt(mut attrs, "model", current_model)
+                    insert_opt(mut attrs, "turn_id", current_turn_id)
+                    attrs.insert("operation_status", "success")
+                    if payload.info is .Some(info) {
+                        insert_u64(mut attrs, "model_context_window", info.model_context_window)
+                        let usage: Option<CodexTokenUsage> = if info.last_token_usage is .Some(_) {
+                            info.last_token_usage
+                        } else {
+                            info.total_token_usage
+                        }
+                        if usage is .Some(token_usage) {
+                            insert_u64(mut attrs, "input_tokens", token_usage.input_tokens)
+                            insert_u64(mut attrs, "output_tokens", token_usage.output_tokens)
+                            insert_u64(mut attrs, "cache_read_input_count", token_usage.cached_input_tokens)
+                            insert_u64(mut attrs, "reasoning_output_count", token_usage.reasoning_output_tokens)
+                            insert_u64(mut attrs, "total_token_count", token_usage.total_tokens)
+                        }
+                    }
+                    let event_key = "token_count:${line_no}"
+                    let ev = make_event(line_no, current_project_id, current_session_id, event_key, current_turn_key, "llm.response", timestamp, move attrs)?
+                    push_event(mut out, move ev, line_no, max_lines)?
+                } else if payload_type == "error" {
+                    let attrs = base_attrs("codex-rollout-v1", payload_type, current_provider)
+                    insert_opt(mut attrs, "cli_version", cli_version)
+                    insert_opt(mut attrs, "model", current_model)
+                    insert_opt(mut attrs, "turn_id", current_turn_id)
+                    attrs.insert("operation_status", "error")
+                    let event_key = "error:${line_no}"
+                    let ev = make_event(line_no, current_project_id, current_session_id, event_key, current_turn_key, "exception.raised", timestamp, move attrs)?
+                    push_event(mut out, move ev, line_no, max_lines)?
+                } else if payload_type == "patch_apply_end" {
+                    let call_id = opt_text(payload.call_id)
+                    if !call_id.is_empty() && find_pending(pending, completed_keys, current_session_id, call_id) is .None && !contains_str(completed_keys, "${current_session_id}:${call_id}") {
+                        let succeeded = payload.success ?? false
+                        let attrs = base_attrs("codex-rollout-v1", payload_type, current_provider)
+                        insert_opt(mut attrs, "cli_version", cli_version)
+                        insert_opt(mut attrs, "model", current_model)
+                        insert_opt(mut attrs, "turn_id", current_turn_id)
+                        attrs.insert("tool_name", "apply_patch")
+                        attrs.insert("tool_call_id", call_id.clone())
+                        attrs.insert("operation_status", if succeeded { "success" } else { "error" })
+                        let ev = make_event(line_no, current_project_id, current_session_id, call_id.clone(), current_turn_key, if succeeded { "tool.completed" } else { "tool.failed" }, timestamp, move attrs)?
+                        push_event(mut out, move ev, line_no, max_lines)?
+                        completed_keys.push("${current_session_id}:${call_id}")
+                    }
+                }
+                continue
+            }
+            if record_type == "response_item" {
+                if payload_type == "function_call" || payload_type == "custom_tool_call" {
+                    let tool_name = if payload.name is .Some(name) {
+                        if name.trim().is_empty() { "unknown" } else { name.clone() }
+                    } else {
+                        "unknown"
+                    }
+                    let call_id = if payload.call_id is .Some(id) {
+                        if id.trim().is_empty() { "line_${line_no}" } else { id.clone() }
+                    } else {
+                        "line_${line_no}"
+                    }
+                    if contains_str(completed_keys, "${current_session_id}:${call_id}") || find_pending(pending, completed_keys, current_session_id, call_id) is .Some(_) {
+                        continue
+                    }
+                    let command: Option<str> = .None
+                    let file_path: Option<str> = .None
+                    let patch_input: Option<str> = .None
+                    if payload.arguments is .Some(raw_args) {
+                        let parsed: Option<CodexArguments> = try {
+                            .Some(std.json.decode<CodexArguments>(raw_args)?)
+                        } catch {
+                            std.json.Bad { .. } => .None
+                        }
+                        if parsed is .Some(args) {
+                            command = if args.command is .Some(_) { args.command } else { args.cmd }
+                            file_path = if args.file_path is .Some(_) { args.file_path } else { args.path }
+                            patch_input = args.input
+                        }
+                    }
+                    if payload.input is .Some(input) {
+                        patch_input = .Some(input.clone())
+                    }
+                    let patch_spec = if tool_name == "apply_patch" && patch_input is .Some(input) {
+                        patch_spec_from_input(input)
+                    } else {
+                        ""
+                    }
+                    pending.push(PendingTool {
+                        id: call_id,
+                        session_id: current_session_id.clone(),
+                        project_id: current_project_id.clone(),
+                        parent_key: opt_text(current_turn_key),
+                        timestamp: timestamp.clone(),
+                        tool_name: tool_name,
+                        command: command,
+                        file_path: file_path,
+                        patch_spec: patch_spec,
+                    })
+                } else if payload_type == "function_call_output" || payload_type == "custom_tool_call_output" {
+                    let call_id = opt_text(payload.call_id)
+                    if call_id.is_empty() {
+                        continue
+                    }
+                    let pending_index = find_pending(pending, completed_keys, current_session_id, call_id)
+                    if pending_index is .None {
+                        continue
+                    }
+                    let item = pending[pending_index ?? 0].clone()
+                    completed_keys.push("${current_session_id}:${call_id}")
+                    let output = opt_text(payload.output)
+                    let exit_code: Option<i64> = if payload.exit_code is .Some(_) {
+                        payload.exit_code
+                    } else {
+                        parse_exit_code(output)
+                    }
+                    let duration_ms: Option<u64> = if payload.duration_ms is .Some(_) {
+                        payload.duration_ms
+                    } else if parse_wall_time_ms(output) is .Some(_) {
+                        parse_wall_time_ms(output)
+                    } else {
+                        duration_between(item.timestamp, timestamp)
+                    }
+                    let status = output_status(output, payload.status, exit_code)
+                    if !item.patch_spec.is_empty() {
+                        let file_index: u64 = 0
+                        for spec_line in item.patch_spec.lines() {
+                            if spec_line.trim().is_empty() {
+                                continue
+                            }
+                            let tab = find_substr(spec_line, "\t") ?? 0
+                            let action = substring_range(spec_line, 0, tab)
+                            let path = substring_from(spec_line, tab + 1)
+                            let event_type = match action {
+                                "created" => "file.created"
+                                "deleted" => "file.deleted"
+                                _ => "file.modified"
+                            }
+                            let attrs = base_attrs("codex-rollout-v1", payload_type, current_provider)
+                            insert_opt(mut attrs, "cli_version", cli_version)
+                            insert_opt(mut attrs, "model", current_model)
+                            insert_opt(mut attrs, "turn_id", current_turn_id)
+                            attrs.insert("tool_name", item.tool_name.clone())
+                            attrs.insert("tool_call_id", item.id.clone())
+                            attrs.insert("operation_status", status.clone())
+                            attrs.insert("file_path", path)
+                            attrs.insert("file_action", action)
+                            insert_i64(mut attrs, "exit_code", exit_code)
+                            insert_u64(mut attrs, "duration_ms", duration_ms)
+                            let event_key = "${item.id}:${file_index}"
+                            let parent_key: Option<str> = if item.parent_key.is_empty() { .Some("session") } else { .Some(item.parent_key.clone()) }
+                            let ev = make_event(line_no, item.project_id, item.session_id, event_key, parent_key, event_type, timestamp, move attrs)?
+                            push_event(mut out, move ev, line_no, max_lines)?
+                            file_index += 1
+                        }
+                    } else {
+                        let event_type = if item.tool_name == "shell_command" || item.tool_name == "exec_command" {
+                            "command.executed"
+                        } else if status == "error" {
+                            "tool.failed"
+                        } else {
+                            "tool.completed"
+                        }
+                        let attrs = base_attrs("codex-rollout-v1", payload_type, current_provider)
+                        insert_opt(mut attrs, "cli_version", cli_version)
+                        insert_opt(mut attrs, "model", current_model)
+                        insert_opt(mut attrs, "turn_id", current_turn_id)
+                        attrs.insert("tool_name", item.tool_name.clone())
+                        attrs.insert("tool_call_id", item.id.clone())
+                        attrs.insert("operation_status", status)
+                        insert_opt(mut attrs, "command", item.command)
+                        insert_opt(mut attrs, "file_path", item.file_path)
+                        insert_i64(mut attrs, "exit_code", exit_code)
+                        insert_u64(mut attrs, "duration_ms", duration_ms)
+                        let parent_key: Option<str> = if item.parent_key.is_empty() { .Some("session") } else { .Some(item.parent_key.clone()) }
+                        let ev = make_event(line_no, item.project_id, item.session_id, item.id, parent_key, event_type, timestamp, move attrs)?
+                        push_event(mut out, move ev, line_no, max_lines)?
+                    }
+                } else if payload_type == "web_search_call" {
+                    let status = opt_text(payload.status)
+                    let operation_status = if status == "completed" || status == "complete" {
+                        "success"
+                    } else if status == "failed" || status == "error" {
+                        "error"
+                    } else {
+                        "unknown"
+                    }
+                    let event_type = if operation_status == "error" {
+                        "tool.failed"
+                    } else if operation_status == "success" {
+                        "tool.completed"
+                    } else {
+                        "tool.started"
+                    }
+                    let call_id = if payload.call_id is .Some(id) {
+                        if id.trim().is_empty() { "web_search:${line_no}" } else { id.clone() }
+                    } else {
+                        "web_search:${line_no}"
+                    }
+                    let attrs = base_attrs("codex-rollout-v1", payload_type, current_provider)
+                    insert_opt(mut attrs, "cli_version", cli_version)
+                    insert_opt(mut attrs, "model", current_model)
+                    insert_opt(mut attrs, "turn_id", current_turn_id)
+                    attrs.insert("tool_name", "web_search")
+                    attrs.insert("tool_call_id", call_id.clone())
+                    attrs.insert("operation_status", operation_status)
+                    let ev = make_event(line_no, current_project_id, current_session_id, call_id, current_turn_key, event_type, timestamp, move attrs)?
+                    push_event(mut out, move ev, line_no, max_lines)?
+                }
+                continue
             }
         }
-        out.push(move normalized)
+    }
+    for item in pending {
+        if contains_str(completed_keys, "${item.session_id}:${item.id}") {
+            continue
+        }
+        if !item.patch_spec.is_empty() {
+            let file_index: u64 = 0
+            for spec_line in item.patch_spec.lines() {
+                if spec_line.trim().is_empty() {
+                    continue
+                }
+                let tab = find_substr(spec_line, "\t") ?? 0
+                let action = substring_range(spec_line, 0, tab)
+                let path = substring_from(spec_line, tab + 1)
+                let attrs = base_attrs("codex-rollout-v1", "custom_tool_call", current_provider)
+                insert_opt(mut attrs, "cli_version", cli_version)
+                insert_opt(mut attrs, "model", current_model)
+                attrs.insert("tool_name", item.tool_name.clone())
+                attrs.insert("tool_call_id", item.id.clone())
+                attrs.insert("operation_status", "unknown")
+                attrs.insert("file_path", path)
+                attrs.insert("file_action", action)
+                let event_key = "${item.id}:${file_index}"
+                let parent_key: Option<str> = if item.parent_key.is_empty() { .Some("session") } else { .Some(item.parent_key.clone()) }
+                let ev = make_event(line_no, item.project_id, item.session_id, event_key, parent_key, "tool.started", item.timestamp, move attrs)?
+                push_event(mut out, move ev, line_no, max_lines)?
+                file_index += 1
+            }
+        } else {
+            let attrs = base_attrs("codex-rollout-v1", "function_call", current_provider)
+            insert_opt(mut attrs, "cli_version", cli_version)
+            insert_opt(mut attrs, "model", current_model)
+            attrs.insert("tool_name", item.tool_name.clone())
+            attrs.insert("tool_call_id", item.id.clone())
+            attrs.insert("operation_status", "unknown")
+            insert_opt(mut attrs, "command", item.command)
+            insert_opt(mut attrs, "file_path", item.file_path)
+            let parent_key: Option<str> = if item.parent_key.is_empty() { .Some("session") } else { .Some(item.parent_key.clone()) }
+            let ev = make_event(line_no, item.project_id, item.session_id, item.id, parent_key, "tool.started", item.timestamp, move attrs)?
+            push_event(mut out, move ev, line_no, max_lines)?
+        }
     }
     out
 }

@@ -4,6 +4,15 @@ All notable changes to AgentTrace will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Real Claude Code session-transcript import with metadata skipping, split-message token-usage deduplication, tool call/result correlation, explicit unknown outcomes for unfinished tools, and privacy-preserving exclusion of prompts, thinking, assistant text, and tool outputs.
+- Real Codex rollout import with session/turn tracking, tool call/output correlation, shell exit-code and wall-time parsing, `apply_patch` file-action extraction, token-usage events, and privacy-preserving exclusion of prompts, reasoning, messages, patch contents, and tool outputs.
+- Real OpenCode session-export import, including sanitized exports, with LLM token usage, tool status/duration/exit-code extraction, per-file patch events, and privacy-preserving exclusion of prompts, reasoning, assistant text, snapshots, and tool outputs.
+- Aggregate-only real-provider validation harness (`scripts/validate-real-providers.py`) that imports real local Claude Code, Codex, and OpenCode sessions into temporary databases and checks coverage, privacy exclusions, and re-import idempotency without printing transcript content.
+- Real OpenTelemetry validation harness (`scripts/validate-otlp.py`) that captures an OTLP/HTTP protobuf export from the OpenTelemetry SDK, converts it through the OTLP mapper, and verifies error-span and token handling; the mapper now accepts protobuf JSON status enum names such as `STATUS_CODE_ERROR` as well as numeric status codes, and prompt/completion/message-content and credential attributes are redacted during conversion.
+- Database upgrade validation harness (`scripts/validate-upgrade.py`), overridable Docker host ports (`AGENTTRACE_CORE_PORT`, `AGENTTRACE_DASHBOARD_PORT`) for isolated smoke tests without port conflicts, and a `.dockerignore` that keeps local dependencies, build output, databases, and demo media out of Docker build contexts.
+- Execution replay in trace detail with chronological play/pause, scrubbing, restart, speed control, jump-to-error, cumulative error/command/file/token/duration metrics, step navigation, and synchronized span waterfall and inspector state.
+
 ## [0.2.0] — 2026-12-28
 
 ### Added

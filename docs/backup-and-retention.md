@@ -12,7 +12,7 @@ To restore, stop the server, replace the database file with the backup copy, and
 
 ## Migration Upgrades
 
-Running `agenttrace-core init --db agenttrace.db`, importing events, persisting events, or deleting a session applies pending SQLite migrations. Older v1 and v2 databases upgrade to the current v3 schema while preserving existing projects, sessions, traces, spans, and events; v2 `ingested_at` values are preserved, and upgraded databases accept new events. Migration is idempotent.
+Running `agenttrace-core init --db agenttrace.db`, importing events, persisting events, or deleting a session applies pending SQLite migrations. Older v1, v2, and v3 databases — including databases created by `v0.1.0`, which shipped schema v3 — upgrade to the current v4 schema while preserving existing projects, sessions, traces, spans, and events; v2 `ingested_at` values are preserved, and upgraded databases accept new events. Migration is idempotent.
 
 ## Retention & Explicit Deletion
 

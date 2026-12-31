@@ -15,6 +15,39 @@ def _ns_to_utc_rfc3339(ns_value: str | int | None) -> str:
     return datetime.fromtimestamp(sec, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _is_error_status(status_code: Any) -> bool:
+    return status_code == 2 or str(status_code).strip().upper() in {
+        "2",
+        "ERROR",
+        "STATUS_CODE_ERROR",
+    }
+
+
+def _is_sensitive_attr_key(key: str) -> bool:
+    normalized = key.strip().lower().replace("-", "_").replace(".", "_")
+    if "_usage_" in normalized or normalized.endswith(("_tokens", "_token_count")):
+        return False
+    parts = set(normalized.replace(".", "_").split("_"))
+    if parts & {
+        "prompt",
+        "prompts",
+        "completion",
+        "completions",
+        "password",
+        "secret",
+        "authorization",
+        "cookie",
+    }:
+        return True
+    return (
+        normalized in {"api_key", "access_token", "refresh_token"}
+        or normalized.endswith(("_api_key", "_access_token", "_refresh_token"))
+        or "input_messages" in normalized
+        or "output_messages" in normalized
+        or "system_instructions" in normalized
+    )
+
+
 def _extract_attr_map(raw_attrs: list[dict[str, Any]] | None) -> dict[str, str]:
     out: dict[str, str] = {"source": "opentelemetry", "source_format": "otlp-json-v1"}
     if not raw_attrs:
@@ -22,6 +55,9 @@ def _extract_attr_map(raw_attrs: list[dict[str, Any]] | None) -> dict[str, str]:
     for item in raw_attrs:
         key = str(item.get("key", "")).strip()
         if not key:
+            continue
+        if _is_sensitive_attr_key(key):
+            out[key] = "[REDACTED]"
             continue
         val_obj = item.get("value", {})
         if "stringValue" in val_obj:
@@ -48,8 +84,8 @@ def convert_otlp_payload(
                 if not trace_id or not span_id:
                     raise ValueError("OTLP span missing required traceId or spanId")
                 parent = span.get("parentSpanId") or None
-                status_code = span.get("status", {}).get("code", 0)
-                event_type = "span.failed" if status_code == 2 else "span.completed"
+                is_error = _is_error_status(span.get("status", {}).get("code", 0))
+                event_type = "span.failed" if is_error else "span.completed"
 
                 attrs = _extract_attr_map(span.get("attributes"))
                 if span.get("name"):
@@ -57,7 +93,7 @@ def convert_otlp_payload(
                 start_ns = span.get("startTimeUnixNano")
                 end_ns = span.get("endTimeUnixNano")
                 operation: dict[str, Any] = {
-                    "status": "error" if status_code == 2 else "success",
+                    "status": "error" if is_error else "success",
                 }
                 if start_ns is not None and end_ns is not None:
                     dur_ms = max(0, (int(end_ns) - int(start_ns)) // 1_000_000)

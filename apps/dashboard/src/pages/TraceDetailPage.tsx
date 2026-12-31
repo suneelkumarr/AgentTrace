@@ -1,10 +1,12 @@
 import { Alert, Button, Grid, Group, Paper, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core';
 import { IconActivity, IconAlertTriangle, IconArrowLeft, IconClock, IconDownload, IconRefresh, IconStack2 } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
+import { ExecutionReplay } from '../components/ExecutionReplay';
 import { SpanInspector } from '../components/SpanInspector';
 import { SpanWaterfall } from '../components/SpanWaterfall';
 import { formatDateTime, formatNumber, IdText, MetricCard, PageHeader, StatusBadge } from '../components/ui';
 import { fetchTraceDetail, getExportTraceUrl } from '../services/api';
+import { buildReplaySteps, type ReplayStep } from '../services/replay';
 import { buildSpanTreeRows } from '../services/spanTree';
 import type { TraceDetail } from '../types/trace';
 
@@ -15,6 +17,7 @@ export function TraceDetailPage({ traceId, onBack, liveVersion = 0 }: TraceDetai
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
+  const [replayStep, setReplayStep] = useState<ReplayStep | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -33,6 +36,12 @@ export function TraceDetailPage({ traceId, onBack, liveVersion = 0 }: TraceDetai
   }, [traceId, refreshKey, liveVersion]);
 
   const rows = useMemo(() => detail ? buildSpanTreeRows(detail.spans, detail.events) : [], [detail]);
+  const replaySteps = useMemo(() => detail ? buildReplaySteps(detail.events) : [], [detail]);
+  const spanIds = useMemo(() => new Set(detail?.spans.map((span) => span.id) ?? []), [detail]);
+  const replaySpanIds = useMemo(
+    () => replayStep ? new Set(replaySteps.slice(0, replayStep.index + 1).map((step) => step.spanId)) : null,
+    [replayStep, replaySteps],
+  );
   const selectedRow = useMemo(() => rows.find((row) => row.span.id === selectedSpanId) ?? null, [rows, selectedSpanId]);
   const errorSignals = detail ? detail.spans.filter((span) => span.status === 'error').length + detail.events.filter((event) => event.event_type.includes('failed') || event.event_type === 'exception.raised').length : 0;
 
@@ -43,7 +52,7 @@ export function TraceDetailPage({ traceId, onBack, liveVersion = 0 }: TraceDetai
         <PageHeader
           eyebrow='Trace detail'
           title='Execution waterfall'
-          description='Inspect parent-child spans, attached events, and the redacted attributes stored locally.'
+          description='Replay execution chronologically, inspect parent-child spans and attached events, and review the redacted attributes stored locally.'
           actions={(
             <>
               <Button variant='default' leftSection={<IconRefresh size={15} />} loading={loading} onClick={() => setRefreshKey((key) => key + 1)}>Refresh</Button>
@@ -84,11 +93,24 @@ export function TraceDetailPage({ traceId, onBack, liveVersion = 0 }: TraceDetai
             <MetricCard label='Error signals' value={formatNumber(errorSignals)} detail={errorSignals > 0 ? 'Failed spans or exception events' : 'No failure signals detected'} icon={<IconAlertTriangle size={19} />} tone={errorSignals > 0 ? 'red' : 'teal'} />
             <MetricCard label='Started' value={<Text size='lg' fw={760}>{formatDateTime(detail.trace.started_at)}</Text>} detail='Stored timestamp in UTC' icon={<IconClock size={19} />} tone='amber' />
           </SimpleGrid>
+          <ExecutionReplay
+            key={traceId}
+            steps={replaySteps}
+            spanIds={spanIds}
+            onStepChange={setReplayStep}
+            onSelectSpan={setSelectedSpanId}
+          />
           <Grid gutter='md' align='flex-start'>
             <Grid.Col span={{ base: 12, lg: 7 }}>
               <Stack gap='sm'>
                 <Group justify='space-between'><Title order={2} style={{ fontSize: 20 }}>Span waterfall</Title><Text size='xs' c='dimmed'>{rows.length} spans · select one to inspect · use ↑ ↓ keys</Text></Group>
-                <SpanWaterfall rows={rows} selectedSpanId={selectedSpanId} onSelectSpan={setSelectedSpanId} />
+                <SpanWaterfall
+                  rows={rows}
+                  selectedSpanId={selectedSpanId}
+                  onSelectSpan={setSelectedSpanId}
+                  replaySpanIds={replaySpanIds}
+                  currentReplaySpanId={replayStep?.spanId ?? null}
+                />
               </Stack>
             </Grid.Col>
             <Grid.Col span={{ base: 12, lg: 5 }}><SpanInspector row={selectedRow} /></Grid.Col>

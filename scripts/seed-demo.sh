@@ -18,7 +18,7 @@ echo "Seeding AgentTrace demo database: $DB"
 "$BIN" import "$ROOT_DIR/examples/demo/demo-events.jsonl" --format canonical --db "$DB"
 "$BIN" import "$ROOT_DIR/integrations/claude-code/sample.jsonl" --format claude-code --db "$DB"
 "$BIN" import "$ROOT_DIR/integrations/codex/sample.jsonl" --format codex --db "$DB"
-"$BIN" import "$ROOT_DIR/integrations/opencode/sample.jsonl" --format opencode --db "$DB"
+"$BIN" import "$ROOT_DIR/integrations/opencode/sample-export.json" --format opencode --db "$DB"
 
 echo
 echo "Demo overview:"

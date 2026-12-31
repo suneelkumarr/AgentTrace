@@ -1,0 +1,28 @@
+{
+  "info": {
+    "id": "oc_demo_01",
+    "projectID": "demo-project",
+    "directory": "/workspace/demo-repo",
+    "agent": "build",
+    "model": {"id": "gpt-5", "providerID": "openai"},
+    "version": "1.19.5",
+    "time": {"created": 1798459200000, "updated": 1798459207000}
+  },
+  "messages": [
+    {
+      "info": {"id": "msg_demo_u1", "sessionID": "oc_demo_01", "role": "user", "agent": "build", "model": {"providerID": "openai", "modelID": "gpt-5"}, "time": {"created": 1798459200000}},
+      "parts": [{"id": "part_demo_text_1", "sessionID": "oc_demo_01", "messageID": "msg_demo_u1", "type": "text", "text": "Run the tests"}]
+    },
+    {
+      "info": {"id": "msg_demo_a1", "sessionID": "oc_demo_01", "parentID": "msg_demo_u1", "role": "assistant", "agent": "build", "mode": "build", "modelID": "gpt-5", "providerID": "openai", "finish": "tool-calls", "time": {"created": 1798459201000, "completed": 1798459205000}, "tokens": {"total": 1050, "input": 900, "output": 150, "reasoning": 40, "cache": {"read": 600, "write": 0}}},
+      "parts": [
+        {"id": "part_demo_tool_1", "sessionID": "oc_demo_01", "messageID": "msg_demo_a1", "type": "tool", "tool": "bash", "callID": "call_demo_1", "state": {"status": "completed", "input": {"command": "cargo test"}, "output": "12 passed", "metadata": {"exit": 0, "truncated": false}, "time": {"start": 1798459202000, "end": 1798459204000}}},
+        {"id": "part_demo_patch_1", "sessionID": "oc_demo_01", "messageID": "msg_demo_a1", "type": "patch", "hash": "demo123", "files": ["src/main.rs"]}
+      ]
+    },
+    {
+      "info": {"id": "msg_demo_a2", "sessionID": "oc_demo_01", "parentID": "msg_demo_u1", "role": "assistant", "agent": "build", "mode": "build", "modelID": "gpt-5", "providerID": "openai", "finish": "stop", "time": {"created": 1798459206000, "completed": 1798459207000}, "tokens": {"total": 300, "input": 200, "output": 100, "reasoning": 0, "cache": {"read": 100, "write": 0}}},
+      "parts": [{"id": "part_demo_text_2", "sessionID": "oc_demo_01", "messageID": "msg_demo_a2", "type": "text", "text": "Tests pass."}]
+    }
+  ]
+}

@@ -1,5 +1,127 @@
 namespace agenttrace_core.ingestion.opencode
 
+@derive(std.Json, Copy)
+pub struct OpenCodeCache {
+    pub read: Option<u64>
+    pub write: Option<u64>
+}
+
+@derive(std.Json)
+pub struct OpenCodeTokens {
+    pub total: Option<u64>
+    pub input: Option<u64>
+    pub output: Option<u64>
+    pub reasoning: Option<u64>
+    pub cache: Option<OpenCodeCache>
+}
+
+@derive(std.Json, Copy)
+pub struct OpenCodeTime {
+    pub created: Option<u64>
+    pub completed: Option<u64>
+    pub start: Option<u64>
+    pub end: Option<u64>
+}
+
+@derive(std.Json)
+pub struct OpenCodeModel {
+    pub id: Option<str>
+    pub providerID: Option<str>
+    pub modelID: Option<str>
+}
+
+@derive(std.Json)
+pub struct OpenCodePath {
+    pub cwd: Option<str>
+    pub root: Option<str>
+}
+
+@derive(std.Json)
+pub struct OpenCodeMessageError {
+    pub name: Option<str>
+}
+
+@derive(std.Json)
+pub struct OpenCodeSessionInfo {
+    pub id: Option<str>
+    pub projectID: Option<str>
+    pub directory: Option<str>
+    pub path: Option<str>
+    pub agent: Option<str>
+    pub model: Option<OpenCodeModel>
+    pub version: Option<str>
+    pub time: Option<OpenCodeTime>
+    pub tokens: Option<OpenCodeTokens>
+}
+
+@derive(std.Json)
+pub struct OpenCodeMessageInfo {
+    pub id: Option<str>
+    pub sessionID: Option<str>
+    pub parentID: Option<str>
+    pub role: Option<str>
+    pub agent: Option<str>
+    pub mode: Option<str>
+    pub modelID: Option<str>
+    pub providerID: Option<str>
+    pub model: Option<OpenCodeModel>
+    pub finish: Option<str>
+    pub time: Option<OpenCodeTime>
+    pub tokens: Option<OpenCodeTokens>
+    pub path: Option<OpenCodePath>
+    pub error: Option<OpenCodeMessageError>
+}
+
+@derive(std.Json)
+pub struct OpenCodeToolInput {
+    pub command: Option<str>
+    pub filePath: Option<str>
+    pub path: Option<str>
+    pub redacted: Option<str>
+}
+
+@derive(std.Json)
+pub struct OpenCodeToolMetadata {
+    pub exit: Option<i64>
+    pub redacted: Option<str>
+    pub truncated: Option<bool>
+}
+
+@derive(std.Json)
+pub struct OpenCodeToolState {
+    pub status: Option<str>
+    pub input: Option<OpenCodeToolInput>
+    pub metadata: Option<OpenCodeToolMetadata>
+    pub time: Option<OpenCodeTime>
+}
+
+@derive(std.Json)
+pub struct OpenCodePart {
+    pub id: Option<str>
+    pub sessionID: Option<str>
+    pub messageID: Option<str>
+    pub r#type: Option<str>
+    pub tool: Option<str>
+    pub callID: Option<str>
+    pub state: Option<OpenCodeToolState>
+    pub time: Option<OpenCodeTime>
+    pub tokens: Option<OpenCodeTokens>
+    pub reason: Option<str>
+    pub files: Option<Vec<str>>
+}
+
+@derive(std.Json)
+pub struct OpenCodeMessage {
+    pub info: Option<OpenCodeMessageInfo>
+    pub parts: Option<Vec<OpenCodePart>>
+}
+
+@derive(std.Json)
+pub struct OpenCodeExport {
+    pub info: Option<OpenCodeSessionInfo>
+    pub messages: Option<Vec<OpenCodeMessage>>
+}
+
 @derive(std.Json)
 pub struct OpenCodeRecord {
     pub part_id: str
@@ -25,12 +147,250 @@ pub struct ImportError {
     pub reason: str
 }
 
-fn map_event_type(rec: OpenCodeRecord) -> str {
-    let st = rec.status ?? "ok"
+fn opt_or(value: Option<str>, fallback: str) -> str {
+    if value is .Some(raw) {
+        if raw.trim().is_empty() { fallback.clone() } else { raw.clone() }
+    } else {
+        fallback.clone()
+    }
+}
+
+fn model_or(primary: Option<str>, secondary: Option<str>, fallback: Option<str>) -> Option<str> {
+    if primary is .Some(_) {
+        primary.clone()
+    } else if secondary is .Some(_) {
+        secondary.clone()
+    } else {
+        fallback.clone()
+    }
+}
+
+fn sanitize_project(value: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(value.len())
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 46 {
+            buf.push_byte(b)
+        } else {
+            buf.push_byte(45)
+        }
+    }
+    buf.to_str() ?? ""
+}
+
+fn project_from_path(path: str) -> str {
+    let end = path.len()
+    while end > 0 && (path.byte(end - 1) == 47 || path.byte(end - 1) == 92) {
+        end -= 1
+    }
+    let start: u64 = 0
+    for i in 0..end {
+        let b = path.byte(i)
+        if b == 47 || b == 92 {
+            start = i + 1
+        }
+    }
+    if start >= end {
+        return ""
+    }
+    let buf = std.bytes.Bytes.with_capacity(end - start)
+    for i in start..end {
+        buf.push_byte(path.byte(i))
+    }
+    sanitize_project(buf.to_str() ?? "")
+}
+
+fn pad_number(value: u64, width: u64) -> str {
+    let raw = "${value}"
+    let out = ""
+    while out.len() + raw.len() < width {
+        out = "${out}0"
+    }
+    "${out}${raw}"
+}
+
+fn epoch_ms_to_rfc3339(ms: u64) -> str {
+    let total_seconds = ms / 1000
+    let millis = ms % 1000
+    let days = total_seconds / 86400
+    let seconds_of_day = total_seconds % 86400
+    let hour = seconds_of_day / 3600
+    let minute = (seconds_of_day % 3600) / 60
+    let second = seconds_of_day % 60
+    let z = days + 719468
+    let era = z / 146097
+    let day_of_era = z - era * 146097
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365
+    let year_base = year_of_era + era * 400
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+    let month_prime = (5 * day_of_year + 2) / 153
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1
+    let month = if month_prime < 10 { month_prime + 3 } else { month_prime - 9 }
+    let year = if month <= 2 { year_base + 1 } else { year_base }
+    "${pad_number(year, 4)}-${pad_number(month, 2)}-${pad_number(day, 2)}T${pad_number(hour, 2)}:${pad_number(minute, 2)}:${pad_number(second, 2)}.${pad_number(millis, 3)}Z"
+}
+
+fn duration_between_ms(start: Option<u64>, end: Option<u64>) -> Option<u64> {
+    if start is .Some(start_ms) {
+        if end is .Some(end_ms) {
+            if end_ms >= start_ms {
+                return .Some(end_ms - start_ms)
+            }
+        }
+    }
+    .None
+}
+
+fn base_attrs(source_format: str, record_type: str, provider: str) -> Map<str, str> {
+    let attrs: Map<str, str> = Map.new()
+    attrs.insert("source", "opencode")
+    attrs.insert("source_format", source_format.clone())
+    attrs.insert("source_record_type", record_type.clone())
+    attrs.insert("provider", provider.clone())
+    attrs.insert("agent_name", "OpenCode")
+    attrs
+}
+
+fn insert_opt(mut attrs: Map<str, str>, key: str, value: Option<str>) {
+    if value is .Some(raw) {
+        let trimmed = raw.trim()
+        if !trimmed.is_empty() {
+            attrs.insert(key.clone(), trimmed.clone())
+        }
+    }
+}
+
+fn insert_u64(mut attrs: Map<str, str>, key: str, value: Option<u64>) {
+    if value is .Some(number) {
+        attrs.insert(key.clone(), "${number}")
+    }
+}
+
+fn insert_i64(mut attrs: Map<str, str>, key: str, value: Option<i64>) {
+    if value is .Some(number) {
+        attrs.insert(key.clone(), "${number}")
+    }
+}
+
+fn make_event(
+    line: u64,
+    project_id: str,
+    session_id: str,
+    event_key: str,
+    parent_key: Option<str>,
+    event_type: str,
+    timestamp: str,
+    move attrs: Map<str, str>,
+) -> agenttrace_core.parser.AgentEvent fails { ImportError } {
+    let scoped_session = "opencode:${project_id}:${session_id}"
+    let scoped_event = "opencode:${project_id}:${session_id}:${event_key}"
+    let scoped_parent: Option<str> = if parent_key is .Some(parent) {
+        if parent.trim().is_empty() {
+            .None
+        } else {
+            .Some("opencode:${project_id}:${session_id}:${parent}")
+        }
+    } else {
+        .None
+    }
+    let ev = agenttrace_core.parser.AgentEvent {
+        schema_version: .Some("1.0"),
+        event_id: scoped_event.clone(),
+        project_id: project_id.clone(),
+        session_id: scoped_session.clone(),
+        trace_id: scoped_session,
+        span_id: scoped_event,
+        parent_span_id: scoped_parent,
+        event_type: event_type.clone(),
+        timestamp: timestamp.clone(),
+        attributes: .Some(move attrs),
+    }
+    agenttrace_core.normalization.normalize_and_redact(ev) catch {
+        agenttrace_core.normalization.ValidationError { field, reason } => {
+            fail ImportError { line: line, reason: "${field}: ${reason}" }
+        }
+    }
+}
+
+fn push_event(
+    mut out: Vec<agenttrace_core.parser.AgentEvent>,
+    move ev: agenttrace_core.parser.AgentEvent,
+    max_events: u64,
+) fails { ImportError } {
+    if out.len() >= max_events {
+        fail ImportError { line: 1, reason: "exceeded max_events limit" }
+    }
+    out.push(move ev)
+}
+
+fn model_provider(model: Option<OpenCodeModel>) -> Option<str> {
+    if model is .Some(value) { value.providerID.clone() } else { .None }
+}
+
+fn model_id(model: Option<OpenCodeModel>) -> Option<str> {
+    if model is .Some(value) {
+        if value.id is .Some(_) { value.id.clone() } else { value.modelID.clone() }
+    } else {
+        .None
+    }
+}
+
+fn time_created(time: Option<OpenCodeTime>) -> Option<u64> {
+    if time is .Some(value) { value.created } else { .None }
+}
+
+fn time_completed(time: Option<OpenCodeTime>) -> Option<u64> {
+    if time is .Some(value) { value.completed } else { .None }
+}
+
+fn time_start(time: Option<OpenCodeTime>) -> Option<u64> {
+    if time is .Some(value) { value.start } else { .None }
+}
+
+fn time_end(time: Option<OpenCodeTime>) -> Option<u64> {
+    if time is .Some(value) { value.end } else { .None }
+}
+
+fn operation_status(status: str) -> str {
+    match status {
+        "completed" => "success"
+        "complete" => "success"
+        "success" => "success"
+        "ok" => "success"
+        "error" => "error"
+        "failed" => "error"
+        "failure" => "error"
+        "cancelled" => "cancelled"
+        "canceled" => "cancelled"
+        _ => "unknown"
+    }
+}
+
+fn tool_event_type(tool_name: str, status: str) -> str {
+    if status == "unknown" || status == "cancelled" {
+        return "tool.started"
+    }
+    if status == "error" {
+        if tool_name == "bash" {
+            return "command.executed"
+        }
+        return "tool.failed"
+    }
+    match tool_name {
+        "bash" => "command.executed"
+        "write" => "file.created"
+        "edit" => "file.modified"
+        "delete" => "file.deleted"
+        _ => "tool.completed"
+    }
+}
+
+fn legacy_event_type(rec: OpenCodeRecord) -> str {
+    let status = operation_status(rec.status ?? "ok")
     if rec.kind == "error" {
         return "exception.raised"
     }
-    if st == "error" || st == "failed" {
+    if status == "error" {
         if rec.kind == "tool" && (rec.tool ?? "") == "bash" {
             return "command.executed"
         }
@@ -44,21 +404,12 @@ fn map_event_type(rec: OpenCodeRecord) -> str {
         "session_end" => "session.completed"
         "message" => "llm.response"
         "patch" => "file.modified"
-        "tool" => {
-            let t = rec.tool ?? ""
-            match t {
-                "bash" => "command.executed"
-                "write" => "file.created"
-                "edit" => "file.modified"
-                "delete" => "file.deleted"
-                _ => "tool.completed"
-            }
-        }
+        "tool" => tool_event_type(rec.tool ?? "", status)
         _ => "span.completed"
     }
 }
 
-pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { ImportError } {
+fn import_legacy_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { ImportError } {
     let out: Vec<agenttrace_core.parser.AgentEvent> = []
     let line_no: u64 = 0
     for line in raw.lines() {
@@ -73,70 +424,239 @@ pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.Agen
         let rec = std.json.decode<OpenCodeRecord>(trimmed) catch {
             std.json.Bad { .. } => fail ImportError { line: line_no, reason: "malformed OpenCode JSONL record" }
         }
-
-        let attrs: Map<str, str> = Map.new()
-        attrs.insert("source", "opencode")
-        attrs.insert("source_format", "opencode-jsonl-v1")
-        attrs.insert("provider", "opencode")
-        attrs.insert("agent_name", "OpenCode")
-        if rec.tool is .Some(t) {
-            attrs.insert("tool_name", t.clone())
-        }
-        if rec.command is .Some(cmd) {
-            attrs.insert("command", cmd.clone())
-        }
-        if rec.file_path is .Some(fp) {
-            attrs.insert("file_path", fp.clone())
-        }
-        if rec.secret is .Some(sec) {
-            attrs.insert("secret", sec.clone())
-        }
-        if rec.status is .Some(status) {
-            attrs.insert("operation_status", status.clone())
-        }
-        if rec.duration_ms is .Some(duration_ms) {
-            attrs.insert("duration_ms", "${duration_ms}")
-        }
-        if rec.model is .Some(model) {
-            attrs.insert("model", model.clone())
-        }
-        if rec.input_tokens is .Some(input_tokens) {
-            attrs.insert("input_tokens", "${input_tokens}")
-        }
-        if rec.output_tokens is .Some(output_tokens) {
-            attrs.insert("output_tokens", "${output_tokens}")
-        }
-        if rec.exit_code is .Some(exit_code) {
-            attrs.insert("exit_code", "${exit_code}")
-        }
-
-        let ev_type = map_event_type(rec)
-        let project_id = rec.project_id ?? "opencode-local"
-        let scoped_session = "opencode:${project_id}:${rec.session_id}"
-        let scoped_event = "opencode:${project_id}:${rec.session_id}:${rec.part_id}"
-        let scoped_parent: Option<str> = if rec.parent_id is .Some(p) {
-            .Some("opencode:${project_id}:${rec.session_id}:${p}")
-        } else {
-            .None
-        }
-        let ev = agenttrace_core.parser.AgentEvent {
-            schema_version: .Some("1.0"),
-            event_id: scoped_event.clone(),
-            project_id: project_id,
-            session_id: scoped_session.clone(),
-            trace_id: scoped_session,
-            span_id: scoped_event,
-            parent_span_id: scoped_parent,
-            event_type: ev_type,
-            timestamp: rec.created_at.clone(),
-            attributes: .Some(move attrs),
-        }
-        let normalized = agenttrace_core.normalization.normalize_and_redact(ev) catch {
-            agenttrace_core.normalization.ValidationError { field, reason } => {
-                fail ImportError { line: line_no, reason: "${field}: ${reason}" }
-            }
-        }
-        out.push(move normalized)
+        let attrs = base_attrs("opencode-jsonl-v1", rec.kind, "opencode")
+        insert_opt(mut attrs, "tool_name", rec.tool)
+        insert_opt(mut attrs, "command", rec.command)
+        insert_opt(mut attrs, "file_path", rec.file_path)
+        insert_opt(mut attrs, "secret", rec.secret)
+        insert_opt(mut attrs, "operation_status", rec.status)
+        insert_u64(mut attrs, "duration_ms", rec.duration_ms)
+        insert_opt(mut attrs, "model", rec.model)
+        insert_u64(mut attrs, "input_tokens", rec.input_tokens)
+        insert_u64(mut attrs, "output_tokens", rec.output_tokens)
+        insert_i64(mut attrs, "exit_code", rec.exit_code)
+        let project_id = opt_or(rec.project_id, "opencode-local")
+        let ev = make_event(line_no, project_id, rec.session_id, rec.part_id, rec.parent_id, legacy_event_type(rec), rec.created_at, move attrs)?
+        push_event(mut out, move ev, max_lines)?
     }
     out
+}
+
+fn import_export(export: OpenCodeExport, max_events: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { ImportError } {
+    let has_info = export.info is .Some(_)
+    let has_messages = export.messages is .Some(_)
+    if !has_info || !has_messages {
+        fail ImportError { line: 1, reason: "unsupported OpenCode export: missing info or messages" }
+    }
+    let info = export.info ?? OpenCodeSessionInfo {
+        id: .None,
+        projectID: .None,
+        directory: .None,
+        path: .None,
+        agent: .None,
+        model: .None,
+        version: .None,
+        time: .None,
+        tokens: .None,
+    }
+    let messages = export.messages ?? []
+    let session_id = opt_or(info.id, "")
+    let session_created = time_created(info.time)
+    if session_id.trim().is_empty() || session_created is .None {
+        fail ImportError { line: 1, reason: "unsupported OpenCode export: missing session id or creation time" }
+    }
+    let session_created_ms = session_created ?? 0
+    let directory = if info.directory is .Some(_) { info.directory.clone() } else { info.path.clone() }
+    let derived_project = if directory is .Some(path) { project_from_path(path) } else { "" }
+    let project_id = if derived_project.is_empty() || derived_project == "." || derived_project == ".." {
+        "opencode-local"
+    } else {
+        derived_project
+    }
+    let session_provider = opt_or(model_provider(info.model), "opencode")
+    let session_model = model_id(info.model)
+    let out: Vec<agenttrace_core.parser.AgentEvent> = []
+
+    let session_attrs = base_attrs("opencode-export-v1", "session", session_provider)
+    insert_opt(mut session_attrs, "cli_version", info.version)
+    insert_opt(mut session_attrs, "agent_mode", info.agent)
+    insert_opt(mut session_attrs, "model", session_model)
+    let session_ev = make_event(1, project_id, session_id, "session", .None, "session.started", epoch_ms_to_rfc3339(session_created_ms), move session_attrs)?
+    push_event(mut out, move session_ev, max_events)?
+
+    let message_index: u64 = 0
+    for message in messages {
+        let msg = message.info.clone() ?? OpenCodeMessageInfo {
+            id: .None,
+            sessionID: .None,
+            parentID: .None,
+            role: .None,
+            agent: .None,
+            mode: .None,
+            modelID: .None,
+            providerID: .None,
+            model: .None,
+            finish: .None,
+            time: .None,
+            tokens: .None,
+            path: .None,
+            error: .None,
+        }
+        let parts = message.parts.clone() ?? []
+        let message_id = opt_or(msg.id, "message:${message_index}")
+        let role = opt_or(msg.role, "")
+        let created_ms = time_created(msg.time) ?? session_created_ms
+        let completed_ms = time_completed(msg.time)
+        let message_provider = opt_or(
+            if msg.providerID is .Some(_) { msg.providerID.clone() } else { model_provider(msg.model) },
+            session_provider,
+        )
+        let message_model = model_or(msg.modelID, model_id(msg.model), session_model)
+        let agent_mode = if msg.mode is .Some(_) { msg.mode.clone() } else { msg.agent.clone() }
+
+        if role == "user" {
+            let attrs = base_attrs("opencode-export-v1", "message", message_provider)
+            insert_opt(mut attrs, "cli_version", info.version)
+            insert_opt(mut attrs, "agent_mode", agent_mode)
+            attrs.insert("message_role", "user")
+            insert_opt(mut attrs, "model", message_model)
+            let ev = make_event(1, project_id, session_id, message_id, .Some("session"), "agent.started", epoch_ms_to_rfc3339(created_ms), move attrs)?
+            push_event(mut out, move ev, max_events)?
+        } else if role == "assistant" {
+            let finish = opt_or(msg.finish, "")
+            let status = if msg.error is .Some(_) || finish == "error" {
+                "error"
+            } else if !finish.is_empty() || completed_ms is .Some(_) {
+                "success"
+            } else {
+                "unknown"
+            }
+            let attrs = base_attrs("opencode-export-v1", "message", message_provider)
+            insert_opt(mut attrs, "cli_version", info.version)
+            insert_opt(mut attrs, "agent_mode", agent_mode)
+            attrs.insert("message_role", "assistant")
+            insert_opt(mut attrs, "model", message_model)
+            insert_opt(mut attrs, "finish_reason", msg.finish)
+            attrs.insert("operation_status", status)
+            insert_u64(mut attrs, "duration_ms", duration_between_ms(.Some(created_ms), completed_ms))
+            if msg.tokens is .Some(tokens) {
+                insert_u64(mut attrs, "input_tokens", tokens.input)
+                insert_u64(mut attrs, "output_tokens", tokens.output)
+                insert_u64(mut attrs, "reasoning_output_count", tokens.reasoning)
+                insert_u64(mut attrs, "total_token_count", tokens.total)
+                if tokens.cache is .Some(cache) {
+                    insert_u64(mut attrs, "cache_read_input_count", cache.read)
+                    insert_u64(mut attrs, "cache_creation_input_count", cache.write)
+                }
+            }
+            let parent_key: Option<str> = if msg.parentID is .Some(_) { msg.parentID.clone() } else { .Some("session") }
+            let event_ms = completed_ms ?? created_ms
+            let ev = make_event(1, project_id, session_id, message_id, parent_key, "llm.response", epoch_ms_to_rfc3339(event_ms), move attrs)?
+            push_event(mut out, move ev, max_events)?
+        }
+
+        let part_index: u64 = 0
+        for part in parts {
+            let part_type = opt_or(part.r#type, "")
+            let part_id = opt_or(part.id, "part:${message_index}:${part_index}")
+            if part_type == "tool" {
+                let tool_name = opt_or(part.tool, "unknown")
+                let state_status: Option<str> = .None
+                let command: Option<str> = .None
+                let file_path: Option<str> = .None
+                let search_path: Option<str> = .None
+                let exit_code: Option<i64> = .None
+                let state_start: Option<u64> = .None
+                let state_end: Option<u64> = .None
+                if part.state is .Some(state) {
+                    state_status = state.status.clone()
+                    state_start = time_start(state.time)
+                    state_end = time_end(state.time)
+                    if state.input is .Some(input) {
+                        command = input.command.clone()
+                        if input.filePath is .Some(_) {
+                            file_path = input.filePath.clone()
+                        } else if input.path is .Some(path) {
+                            if tool_name == "read" || tool_name == "edit" || tool_name == "write" || tool_name == "delete" {
+                                file_path = .Some(path.clone())
+                            } else {
+                                search_path = .Some(path.clone())
+                            }
+                        }
+                    }
+                    if state.metadata is .Some(metadata) {
+                        exit_code = metadata.exit
+                    }
+                }
+                let status = operation_status(opt_or(state_status, ""))
+                let event_ms = if state_end is .Some(end_ms) {
+                    end_ms
+                } else if state_start is .Some(start_ms) {
+                    start_ms
+                } else if completed_ms is .Some(done_ms) {
+                    done_ms
+                } else {
+                    created_ms
+                }
+                let attrs = base_attrs("opencode-export-v1", "part", message_provider)
+                insert_opt(mut attrs, "cli_version", info.version)
+                insert_opt(mut attrs, "agent_mode", agent_mode)
+                insert_opt(mut attrs, "model", message_model)
+                attrs.insert("tool_name", tool_name.clone())
+                insert_opt(mut attrs, "tool_call_id", part.callID)
+                attrs.insert("operation_status", status.clone())
+                insert_opt(mut attrs, "command", command)
+                insert_opt(mut attrs, "file_path", file_path)
+                insert_opt(mut attrs, "search_path", search_path)
+                insert_i64(mut attrs, "exit_code", exit_code)
+                insert_u64(mut attrs, "duration_ms", duration_between_ms(state_start, state_end))
+                let ev = make_event(1, project_id, session_id, part_id, .Some(message_id.clone()), tool_event_type(tool_name, status), epoch_ms_to_rfc3339(event_ms), move attrs)?
+                push_event(mut out, move ev, max_events)?
+            } else if part_type == "patch" {
+                let files = part.files.clone() ?? []
+                let event_ms = completed_ms ?? created_ms
+                let file_index: u64 = 0
+                for file in files {
+                    let attrs = base_attrs("opencode-export-v1", "part", message_provider)
+                    insert_opt(mut attrs, "cli_version", info.version)
+                    insert_opt(mut attrs, "agent_mode", agent_mode)
+                    insert_opt(mut attrs, "model", message_model)
+                    attrs.insert("tool_name", "patch")
+                    attrs.insert("operation_status", "success")
+                    attrs.insert("file_path", file.clone())
+                    attrs.insert("file_action", "modified")
+                    let event_key = "${part_id}:${file_index}"
+                    let ev = make_event(1, project_id, session_id, event_key, .Some(message_id.clone()), "file.modified", epoch_ms_to_rfc3339(event_ms), move attrs)?
+                    push_event(mut out, move ev, max_events)?
+                    file_index += 1
+                }
+            }
+            part_index += 1
+        }
+        message_index += 1
+    }
+    out
+}
+
+pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { ImportError } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        let empty: Vec<agenttrace_core.parser.AgentEvent> = []
+        return empty
+    }
+    let looks_like_export = trimmed.contains("\"info\"") && trimmed.contains("\"messages\"")
+    let export_opt: Option<OpenCodeExport> = try {
+        .Some(std.json.decode<OpenCodeExport>(trimmed)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    if looks_like_export && export_opt is .None {
+        fail ImportError { line: 1, reason: "malformed OpenCode export" }
+    }
+    if export_opt is .Some(export) {
+        if export.info is .Some(_) || export.messages is .Some(_) {
+            return import_export(export, max_lines)?
+        }
+    }
+    import_legacy_jsonl(raw, max_lines)?
 }

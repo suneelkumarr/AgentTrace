@@ -2,14 +2,14 @@
 
 Development is divided into four releases, starting with local-first core observability and expanding into coding-agent forensics, performance intelligence, and ecosystem integrations.
 
-See [8-Week Development Roadmap](docs/development/8-week-roadmap.md) and [AGENTTRACE_8_WEEK_ROADMAP.md](docs/development/AGENTTRACE_8_WEEK_ROADMAP.md).
+See [AGENTTRACE_8_WEEK_ROADMAP.md](docs/development/AGENTTRACE_8_WEEK_ROADMAP.md).
 
 ## Current Status
 
 - **Current release:** `v0.2.0` (2026-12-28)
 - **Current milestone:** Release `v0.2.0` canonical event contract and analytics hardening complete
 - **Pinned Blood version:** `0.0.25`
-- **Gate status:** `PASS` (Blood core `57/57` tests, `0` lint findings; Dashboard `tsc` + `9/9` Vitest + `vite build`; HTTP ingestion boundary, API contract, and SDK checks passed)
+- **Gate status:** `PASS` (Blood core `63/63` tests, `0` lint findings; Dashboard `tsc` + `14/14` Vitest + `vite build`; HTTP ingestion boundary, API contract, real-provider, OTLP, upgrade, and SDK checks passed)
 
 ---
 
@@ -35,7 +35,7 @@ See [8-Week Development Roadmap](docs/development/8-week-roadmap.md) and [AGENTT
 - File change tracking *(implemented)*
 - Repeated command detection *(implemented)*
 - Session comparison *(implemented)*
-- Execution replay *(planned)*
+- Execution replay *(implemented in trace detail with play/pause, scrubbing, speed control, jump-to-error, cumulative metrics, and waterfall synchronization)*
 
 > **Implementation note:** Implement each importer against documented event formats rather than assuming every coding agent exposes identical telemetry.
 

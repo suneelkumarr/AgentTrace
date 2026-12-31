@@ -8,9 +8,11 @@ interface SpanWaterfallProps {
   rows: SpanTreeRow[];
   selectedSpanId: string | null;
   onSelectSpan: (spanId: string) => void;
+  replaySpanIds?: Set<string> | null;
+  currentReplaySpanId?: string | null;
 }
 
-export function SpanWaterfall({ rows, selectedSpanId, onSelectSpan }: SpanWaterfallProps) {
+export function SpanWaterfall({ rows, selectedSpanId, onSelectSpan, replaySpanIds = null, currentReplaySpanId = null }: SpanWaterfallProps) {
   if (rows.length === 0) {
     return <EmptyState icon={<IconCircleCheck size={22} />} title='No spans recorded' description='This trace has no span records available for inspection.' />;
   }
@@ -30,6 +32,7 @@ export function SpanWaterfall({ rows, selectedSpanId, onSelectSpan }: SpanWaterf
       {rows.map(({ span, depth, orphanParent, events }, index) => {
         const isSelected = span.id === selectedSpanId;
         const isError = span.status === 'error';
+        const replayState = currentReplaySpanId === span.id ? 'current' : replaySpanIds && !replaySpanIds.has(span.id) ? 'future' : replaySpanIds ? 'past' : 'none';
         return (
           <UnstyledButton
             key={span.id}
@@ -41,7 +44,13 @@ export function SpanWaterfall({ rows, selectedSpanId, onSelectSpan }: SpanWaterf
             className='span-row'
             data-selected={isSelected}
             data-error={isError}
-            style={{ marginLeft: Math.min(depth, 6) * 18, width: `calc(100% - ${Math.min(depth, 6) * 18}px)` }}
+            data-replay-state={replayState}
+            style={{
+              marginLeft: Math.min(depth, 6) * 18,
+              width: `calc(100% - ${Math.min(depth, 6) * 18}px)`,
+              opacity: replayState === 'future' ? 0.48 : 1,
+              filter: replayState === 'future' ? 'saturate(0.65)' : undefined,
+            }}
             onClick={() => onSelectSpan(span.id)}
           >
             <Group justify='space-between' wrap='nowrap' gap='md'>
@@ -54,6 +63,8 @@ export function SpanWaterfall({ rows, selectedSpanId, onSelectSpan }: SpanWaterf
                     <Text fw={680} size='sm' truncate>{span.name}</Text>
                     <StatusBadge status={span.status} />
                     {orphanParent && <Badge size='xs' color='yellow' variant='outline'>Orphan parent</Badge>}
+                    {replayState === 'current' && <Badge size='xs' color='brand' variant='filled'>Replay step</Badge>}
+                    {replayState === 'future' && <Badge size='xs' color='gray' variant='outline'>Later</Badge>}
                   </Group>
                   <Text size='xs' c='dimmed' ff='monospace' truncate title={span.id}>{span.id}</Text>
                 </Stack>

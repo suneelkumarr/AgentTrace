@@ -4,7 +4,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.core
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${AGENTTRACE_CORE_PORT:-8080}:8080"
     volumes:
       - agenttrace_data:/data
 
@@ -13,7 +13,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.dashboard
     ports:
-      - "127.0.0.1:5173:80"
+      - "127.0.0.1:${AGENTTRACE_DASHBOARD_PORT:-5173}:80"
     depends_on:
       - core
 

@@ -1,13 +1,82 @@
 namespace agenttrace_core.ingestion.claude_code
 
+@derive(std.Json, Copy)
+pub struct ClaudeUsage {
+    pub input_tokens: Option<u64>
+    pub output_tokens: Option<u64>
+    pub cache_creation_input_tokens: Option<u64>
+    pub cache_read_input_tokens: Option<u64>
+}
+
+@derive(std.Json)
+pub struct ClaudeToolInput {
+    pub command: Option<str>
+    pub file_path: Option<str>
+    pub path: Option<str>
+}
+
+@derive(std.Json)
+pub struct ClaudeContentBlock {
+    pub r#type: Option<str>
+    pub id: Option<str>
+    pub name: Option<str>
+    pub input: Option<ClaudeToolInput>
+    pub tool_use_id: Option<str>
+    pub is_error: Option<bool>
+}
+
+@derive(std.Json)
+pub struct ClaudeMessage {
+    pub id: Option<str>
+    pub role: Option<str>
+    pub model: Option<str>
+    pub usage: Option<ClaudeUsage>
+    pub stop_reason: Option<str>
+    pub content: Option<Vec<ClaudeContentBlock>>
+}
+
+@derive(std.Json)
+pub struct ClaudeMessageText {
+    pub id: Option<str>
+    pub role: Option<str>
+    pub model: Option<str>
+    pub usage: Option<ClaudeUsage>
+    pub stop_reason: Option<str>
+    pub content: Option<str>
+}
+
+@derive(std.Json)
+pub struct ClaudeMessageEnvelope {
+    pub message: Option<ClaudeMessage>
+}
+
+@derive(std.Json)
+pub struct ClaudeMessageTextEnvelope {
+    pub message: Option<ClaudeMessageText>
+}
+
+@derive(std.Json, Copy)
+pub struct ClaudeToolUseResult {
+    pub interrupted: Option<bool>
+}
+
+@derive(std.Json, Copy)
+pub struct ClaudeToolUseResultEnvelope {
+    pub toolUseResult: Option<ClaudeToolUseResult>
+}
+
 @derive(std.Json)
 pub struct ClaudeCodeRecord {
-    pub sessionId: str
-    pub uuid: str
+    pub sessionId: Option<str>
+    pub uuid: Option<str>
     pub parentUuid: Option<str>
-    pub r#type: str
-    pub timestamp: str
+    pub r#type: Option<str>
+    pub timestamp: Option<str>
     pub projectId: Option<str>
+    pub cwd: Option<str>
+    pub version: Option<str>
+    pub subtype: Option<str>
+    pub isMeta: Option<bool>
     pub toolName: Option<str>
     pub command: Option<str>
     pub filePath: Option<str>
@@ -26,50 +95,310 @@ pub struct ImportError {
     pub reason: str
 }
 
-fn map_event_type(rec: ClaudeCodeRecord) -> str {
+struct PendingTool {
+    pub id: str
+    pub session_id: str
+    pub project_id: str
+    pub parent_uuid: str
+    pub timestamp: str
+    pub tool_name: str
+    pub command: Option<str>
+    pub file_path: Option<str>
+    pub search_path: Option<str>
+}
+
+struct SeenMessage {
+    pub key: str
+    pub event_key: str
+}
+
+fn is_metadata_type(record_type: str) -> bool {
+    match record_type {
+        "last-prompt" => true
+        "custom-title" => true
+        "agent-name" => true
+        "mode" => true
+        "attachment" => true
+        "queue-operation" => true
+        "file-history-snapshot" => true
+        "file-history-delta" => true
+        "permission-mode" => true
+        "cost-state" => true
+        "denial-counts" => true
+        "api-request" => true
+        "api-request-blob" => true
+        "api-request-route" => true
+        "api-request-shape" => true
+        "atis-latch" => true
+        "isolation-latch" => true
+        "relocated" => true
+        "tools-used" => true
+        "call-started" => true
+        _ => false
+    }
+}
+
+fn sanitize_project(value: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(value.len())
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 46 {
+            buf.push_byte(b)
+        } else {
+            buf.push_byte(45)
+        }
+    }
+    buf.to_str() ?? ""
+}
+
+fn project_from_cwd(cwd: str) -> str {
+    let end = cwd.len()
+    while end > 0 && (cwd.byte(end - 1) == 47 || cwd.byte(end - 1) == 92) {
+        end -= 1
+    }
+    let start: u64 = 0
+    for i in 0..end {
+        let b = cwd.byte(i)
+        if b == 47 || b == 92 {
+            start = i + 1
+        }
+    }
+    if start >= end {
+        return ""
+    }
+    let buf = std.bytes.Bytes.with_capacity(end - start)
+    for i in start..end {
+        buf.push_byte(cwd.byte(i))
+    }
+    sanitize_project(buf.to_str() ?? "")
+}
+
+fn parse_fixed(value: str, start: u64, len: u64) -> Option<i64> {
+    if start + len > value.len() {
+        return .None
+    }
+    let out: i64 = 0
+    for i in start..start + len {
+        let b = value.byte(i)
+        if b < 48 || b > 57 {
+            return .None
+        }
+        out = out * 10 + (b.to_i64() - 48)
+    }
+    .Some(out)
+}
+
+fn days_from_civil(year_in: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year_in - 1 } else { year_in }
+    let era = if year >= 0 { year } else { year - 399 } / 400
+    let year_of_era = year - era * 400
+    let month_prime = (month + 9) % 12
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year
+    era * 146097 + day_of_era - 719468
+}
+
+fn parse_timestamp_ms(value: str) -> Option<i64> {
+    if value.len() < 20 || value.byte(4) != 45 || value.byte(7) != 45 || value.byte(10) != 84 || value.byte(13) != 58 || value.byte(16) != 58 {
+        return .None
+    }
+    let year = parse_fixed(value, 0, 4) ?? 0
+    let month = parse_fixed(value, 5, 2) ?? 0
+    let day = parse_fixed(value, 8, 2) ?? 0
+    let hour = parse_fixed(value, 11, 2) ?? 0
+    let minute = parse_fixed(value, 14, 2) ?? 0
+    let second = parse_fixed(value, 17, 2) ?? 0
+    if year == 0 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60 {
+        return .None
+    }
+    let millis: i64 = 0
+    if value.len() > 20 && value.byte(19) == 46 {
+        let digits: u64 = 0
+        let parsed: i64 = 0
+        let i: u64 = 20
+        while i < value.len() && digits < 3 {
+            let b = value.byte(i)
+            if b < 48 || b > 57 {
+                break
+            }
+            parsed = parsed * 10 + (b.to_i64() - 48)
+            digits += 1
+            i += 1
+        }
+        millis = parsed
+        while digits < 3 {
+            millis *= 10
+            digits += 1
+        }
+    }
+    let days = days_from_civil(year, month, day)
+    .Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis)
+}
+
+fn duration_between(start: str, end: str) -> Option<u64> {
+    if parse_timestamp_ms(start) is .Some(start_ms) {
+        if parse_timestamp_ms(end) is .Some(end_ms) {
+            if end_ms >= start_ms {
+                return .Some((end_ms - start_ms).to_u64())
+            }
+        }
+    }
+    .None
+}
+
+fn base_attrs(source_format: str, record_type: str) -> Map<str, str> {
+    let attrs: Map<str, str> = Map.new()
+    attrs.insert("source", "claude-code")
+    attrs.insert("source_format", source_format.clone())
+    attrs.insert("source_record_type", record_type.clone())
+    attrs.insert("provider", "claude-code")
+    attrs.insert("agent_name", "Claude Code")
+    attrs
+}
+
+fn insert_opt(mut attrs: Map<str, str>, key: str, value: Option<str>) {
+    if value is .Some(raw) {
+        let trimmed = raw.trim()
+        if !trimmed.is_empty() {
+            attrs.insert(key.clone(), trimmed.clone())
+        }
+    }
+}
+
+fn insert_u64(mut attrs: Map<str, str>, key: str, value: Option<u64>) {
+    if value is .Some(number) {
+        attrs.insert(key.clone(), "${number}")
+    }
+}
+
+fn make_event(
+    line: u64,
+    project_id: str,
+    session_id: str,
+    event_key: str,
+    parent_key: Option<str>,
+    event_type: str,
+    timestamp: str,
+    move attrs: Map<str, str>,
+) -> agenttrace_core.parser.AgentEvent fails { ImportError } {
+    let scoped_session = "claude-code:${project_id}:${session_id}"
+    let scoped_event = "claude-code:${project_id}:${session_id}:${event_key}"
+    let scoped_parent: Option<str> = if parent_key is .Some(parent) {
+        if parent.trim().is_empty() {
+            .None
+        } else {
+            .Some("claude-code:${project_id}:${session_id}:${parent}")
+        }
+    } else {
+        .None
+    }
+    let ev = agenttrace_core.parser.AgentEvent {
+        schema_version: .Some("1.0"),
+        event_id: scoped_event.clone(),
+        project_id: project_id.clone(),
+        session_id: scoped_session.clone(),
+        trace_id: scoped_session,
+        span_id: scoped_event,
+        parent_span_id: scoped_parent,
+        event_type: event_type.clone(),
+        timestamp: timestamp.clone(),
+        attributes: .Some(move attrs),
+    }
+    agenttrace_core.normalization.normalize_and_redact(ev) catch {
+        agenttrace_core.normalization.ValidationError { field, reason } => {
+            fail ImportError { line: line, reason: "${field}: ${reason}" }
+        }
+    }
+}
+
+fn push_event(
+    mut out: Vec<agenttrace_core.parser.AgentEvent>,
+    move ev: agenttrace_core.parser.AgentEvent,
+    line: u64,
+    max_events: u64,
+) fails { ImportError } {
+    if out.len() >= max_events {
+        fail ImportError { line: line, reason: "exceeded max_events limit" }
+    }
+    out.push(move ev)
+}
+
+fn contains_str(values: Vec<str>, needle: str) -> bool {
+    for value in values {
+        if value == needle {
+            return true
+        }
+    }
+    false
+}
+
+fn find_seen_message(seen: Vec<SeenMessage>, key: str) -> Option<str> {
+    for item in seen {
+        if item.key == key {
+            return .Some(item.event_key.clone())
+        }
+    }
+    .None
+}
+
+fn find_pending(pending: Vec<PendingTool>, completed_keys: Vec<str>, session_id: str, tool_id: str) -> Option<u64> {
+    let completed_key = "${session_id}:${tool_id}"
+    if contains_str(completed_keys, completed_key) {
+        return .None
+    }
+    let i = pending.len()
+    while i > 0 {
+        i -= 1
+        if pending[i].session_id == session_id && pending[i].id == tool_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn tool_event_type(tool_name: str, failed: bool) -> str {
+    if failed && tool_name != "Bash" {
+        return "tool.failed"
+    }
+    match tool_name {
+        "Bash" => "command.executed"
+        "Write" => "file.created"
+        "Edit" => "file.modified"
+        "MultiEdit" => "file.modified"
+        _ => "tool.completed"
+    }
+}
+
+fn legacy_event_type(rec: ClaudeCodeRecord) -> str {
+    let record_type = rec.r#type ?? ""
+    let tool = rec.toolName ?? ""
     if rec.isError ?? false {
-        let tool = rec.toolName ?? ""
-        if (rec.r#type == "tool_use" || rec.r#type == "tool_result") && tool == "Bash" {
+        if (record_type == "tool_use" || record_type == "tool_result") && tool == "Bash" {
             return "command.executed"
         }
-        if rec.r#type == "tool_use" || rec.r#type == "tool_result" {
+        if record_type == "tool_use" || record_type == "tool_result" {
             return "tool.failed"
         }
-        if rec.r#type == "error" || rec.r#type == "exception" {
+        if record_type == "error" || record_type == "exception" {
             return "exception.raised"
         }
         return "span.failed"
     }
-    match rec.r#type {
+    match record_type {
         "user" => "agent.started"
         "assistant" => "llm.response"
         "system" => "session.started"
-        "tool_use" => {
-            let tool = rec.toolName ?? ""
-            match tool {
-                "Bash" => "command.executed"
-                "Write" => "file.created"
-                "Edit" => "file.modified"
-                "MultiEdit" => "file.modified"
-                _ => "tool.started"
-            }
-        }
-        "tool_result" => {
-            let tool = rec.toolName ?? ""
-            match tool {
-                "Bash" => "command.executed"
-                "Write" => "file.created"
-                "Edit" => "file.modified"
-                "MultiEdit" => "file.modified"
-                _ => "tool.completed"
-            }
-        }
+        "tool_use" => tool_event_type(tool, false)
+        "tool_result" => tool_event_type(tool, false)
         _ => "span.completed"
     }
 }
 
 pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { ImportError } {
     let out: Vec<agenttrace_core.parser.AgentEvent> = []
+    let pending: Vec<PendingTool> = []
+    let completed_keys: Vec<str> = []
+    let seen_messages: Vec<SeenMessage> = []
     let line_no: u64 = 0
     for line in raw.lines() {
         line_no += 1
@@ -77,78 +406,293 @@ pub fn import_jsonl(raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.Agen
         if trimmed.is_empty() {
             continue
         }
-        if out.len() >= max_lines {
-            fail ImportError { line: line_no, reason: "exceeded max_lines limit" }
-        }
         let rec = std.json.decode<ClaudeCodeRecord>(trimmed) catch {
             std.json.Bad { .. } => fail ImportError { line: line_no, reason: "malformed Claude Code JSONL record" }
         }
-
-        let attrs: Map<str, str> = Map.new()
-        attrs.insert("source", "claude-code")
-        attrs.insert("source_format", "claude-code-jsonl-v1")
-        attrs.insert("provider", "claude-code")
-        attrs.insert("agent_name", "Claude Code")
-        if rec.toolName is .Some(t) {
-            attrs.insert("tool_name", t.clone())
+        let record_type = rec.r#type ?? ""
+        if record_type.trim().is_empty() {
+            fail ImportError { line: line_no, reason: "unsupported Claude Code record: missing type" }
         }
-        if rec.command is .Some(cmd) {
-            attrs.insert("command", cmd.clone())
+        if is_metadata_type(record_type) {
+            continue
         }
-        if rec.filePath is .Some(fp) {
-            attrs.insert("file_path", fp.clone())
+        if record_type != "user" && record_type != "assistant" && record_type != "system" && record_type != "tool_use" && record_type != "tool_result" {
+            continue
         }
-        if rec.apiKey is .Some(k) {
-            attrs.insert("api_key", k.clone())
-        }
-        if rec.durationMs is .Some(duration_ms) {
-            attrs.insert("duration_ms", "${duration_ms}")
-        }
-        if rec.model is .Some(model) {
-            attrs.insert("model", model.clone())
-        }
-        if rec.inputTokens is .Some(input_tokens) {
-            attrs.insert("input_tokens", "${input_tokens}")
-        }
-        if rec.outputTokens is .Some(output_tokens) {
-            attrs.insert("output_tokens", "${output_tokens}")
-        }
-        if rec.exitCode is .Some(exit_code) {
-            attrs.insert("exit_code", "${exit_code}")
-        }
-        if rec.status is .Some(status) {
-            attrs.insert("operation_status", status.clone())
-        } else if rec.isError ?? false {
-            attrs.insert("operation_status", "error")
+        let session_id = rec.sessionId ?? ""
+        let uuid = rec.uuid ?? ""
+        let timestamp = rec.timestamp ?? ""
+        if session_id.trim().is_empty() || uuid.trim().is_empty() || timestamp.trim().is_empty() {
+            continue
         }
 
-        let ev_type = map_event_type(rec)
-        let project_id = rec.projectId ?? "claude-code-local"
-        let scoped_session = "claude-code:${project_id}:${rec.sessionId}"
-        let scoped_event = "claude-code:${project_id}:${rec.sessionId}:${rec.uuid}"
-        let scoped_parent: Option<str> = if rec.parentUuid is .Some(p) {
-            .Some("claude-code:${project_id}:${rec.sessionId}:${p}")
-        } else {
-            .None
+        let message: Option<ClaudeMessage> = .None
+        let message_text: Option<ClaudeMessageText> = .None
+        let list_envelope: Option<ClaudeMessageEnvelope> = try {
+            .Some(std.json.decode<ClaudeMessageEnvelope>(trimmed)?)
+        } catch {
+            std.json.Bad { .. } => .None
         }
-        let ev = agenttrace_core.parser.AgentEvent {
-            schema_version: .Some("1.0"),
-            event_id: scoped_event.clone(),
-            project_id: project_id,
-            session_id: scoped_session.clone(),
-            trace_id: scoped_session,
-            span_id: scoped_event,
-            parent_span_id: scoped_parent,
-            event_type: ev_type,
-            timestamp: rec.timestamp.clone(),
-            attributes: .Some(move attrs),
+        if list_envelope is .Some(env) {
+            message = env.message
         }
-        let normalized = agenttrace_core.normalization.normalize_and_redact(ev) catch {
-            agenttrace_core.normalization.ValidationError { field, reason } => {
-                fail ImportError { line: line_no, reason: "${field}: ${reason}" }
+        if message is .None {
+            let text_envelope: Option<ClaudeMessageTextEnvelope> = try {
+                .Some(std.json.decode<ClaudeMessageTextEnvelope>(trimmed)?)
+            } catch {
+                std.json.Bad { .. } => .None
+            }
+            if text_envelope is .Some(env) {
+                message_text = env.message
             }
         }
-        out.push(move normalized)
+
+        let has_message = message is .Some(_) || message_text is .Some(_)
+        let message_id: Option<str> = .None
+        let message_role: Option<str> = .None
+        let message_model: Option<str> = .None
+        let message_usage: Option<ClaudeUsage> = .None
+        let stop_reason: Option<str> = .None
+        let blocks: Vec<ClaudeContentBlock> = []
+        let has_text_content = false
+        if message is .Some(msg) {
+            message_id = msg.id
+            message_role = msg.role
+            message_model = msg.model
+            message_usage = msg.usage
+            stop_reason = msg.stop_reason
+            if msg.content is .Some(content_blocks) {
+                blocks = content_blocks
+            }
+        } else if message_text is .Some(msg) {
+            message_id = msg.id
+            message_role = msg.role
+            message_model = msg.model
+            message_usage = msg.usage
+            stop_reason = msg.stop_reason
+            if msg.content is .Some(content_text) {
+                has_text_content = !content_text.trim().is_empty()
+            }
+        }
+
+        let interrupted = false
+        let result_envelope: Option<ClaudeToolUseResultEnvelope> = try {
+            .Some(std.json.decode<ClaudeToolUseResultEnvelope>(trimmed)?)
+        } catch {
+            std.json.Bad { .. } => .None
+        }
+        if result_envelope is .Some(env) {
+            if env.toolUseResult is .Some(result) {
+                interrupted = result.interrupted ?? false
+            }
+        }
+
+        let project_id = if rec.projectId is .Some(project) {
+            if project.trim().is_empty() { "claude-code-local" } else { project.clone() }
+        } else if rec.cwd is .Some(cwd) {
+            let derived = project_from_cwd(cwd)
+            if derived.is_empty() || derived == "." || derived == ".." { "claude-code-local" } else { derived }
+        } else {
+            "claude-code-local"
+        }
+        let source_format = if has_message || rec.cwd is .Some(_) || rec.version is .Some(_) {
+            "claude-code-transcript-v1"
+        } else {
+            "claude-code-jsonl-v1"
+        }
+
+        if record_type == "tool_use" || record_type == "tool_result" {
+            let attrs = base_attrs(source_format, record_type)
+            insert_opt(mut attrs, "cli_version", rec.version)
+            insert_opt(mut attrs, "tool_name", rec.toolName)
+            insert_opt(mut attrs, "command", rec.command)
+            insert_opt(mut attrs, "file_path", rec.filePath)
+            insert_opt(mut attrs, "api_key", rec.apiKey)
+            insert_u64(mut attrs, "duration_ms", rec.durationMs)
+            insert_opt(mut attrs, "model", rec.model)
+            insert_u64(mut attrs, "input_tokens", rec.inputTokens)
+            insert_u64(mut attrs, "output_tokens", rec.outputTokens)
+            if rec.exitCode is .Some(exit_code) {
+                attrs.insert("exit_code", "${exit_code}")
+            }
+            if rec.status is .Some(status) {
+                attrs.insert("operation_status", status.clone())
+            } else if rec.isError ?? false {
+                attrs.insert("operation_status", "error")
+            } else {
+                attrs.insert("operation_status", "success")
+            }
+            let ev = make_event(line_no, project_id, session_id, uuid, rec.parentUuid, legacy_event_type(rec), timestamp, move attrs)?
+            push_event(mut out, move ev, line_no, max_lines)?
+            continue
+        }
+
+        if record_type == "user" {
+            let has_tool_result = false
+            for i in 0..blocks.len() {
+                if (blocks[i].r#type ?? "") == "tool_result" {
+                    has_tool_result = true
+                }
+            }
+            if has_tool_result {
+                for i in 0..blocks.len() {
+                    let block = blocks[i].clone()
+                    if (block.r#type ?? "") != "tool_result" {
+                        continue
+                    }
+                    let tool_id = block.tool_use_id ?? "${uuid}:${i}"
+                    let is_error = block.is_error ?? false
+                    let failed = is_error || interrupted
+                    let attrs = base_attrs(source_format, record_type)
+                    insert_opt(mut attrs, "cli_version", rec.version)
+                    attrs.insert("tool_call_id", tool_id.clone())
+                    attrs.insert("operation_status", if interrupted { "cancelled" } else if is_error { "error" } else { "success" })
+                    let tool_name = "unknown"
+                    let parent_key = rec.parentUuid.clone()
+                    if find_pending(pending, completed_keys, session_id, tool_id) is .Some(pending_index) {
+                        let item = pending[pending_index].clone()
+                        tool_name = item.tool_name.clone()
+                        parent_key = .Some(item.parent_uuid.clone())
+                        insert_opt(mut attrs, "command", item.command)
+                        insert_opt(mut attrs, "file_path", item.file_path)
+                        insert_opt(mut attrs, "search_path", item.search_path)
+                        if duration_between(item.timestamp, timestamp) is .Some(duration_ms) {
+                            attrs.insert("duration_ms", "${duration_ms}")
+                            attrs.insert("duration_ms_source", "claude_code.tool_use_result_timestamp_delta")
+                        }
+                    }
+                    if tool_name != "unknown" {
+                        attrs.insert("tool_name", tool_name.clone())
+                    }
+                    let ev = make_event(line_no, project_id, session_id, tool_id, parent_key, tool_event_type(tool_name, failed), timestamp, move attrs)?
+                    push_event(mut out, move ev, line_no, max_lines)?
+                    completed_keys.push("${session_id}:${tool_id}")
+                }
+                continue
+            }
+            if rec.isMeta ?? false {
+                continue
+            }
+            let attrs = base_attrs(source_format, record_type)
+            insert_opt(mut attrs, "cli_version", rec.version)
+            insert_opt(mut attrs, "api_key", rec.apiKey)
+            if has_text_content || blocks.len() > 0 {
+                attrs.insert("message_role", message_role ?? "user")
+            }
+            let ev = make_event(line_no, project_id, session_id, uuid, rec.parentUuid, "agent.started", timestamp, move attrs)?
+            push_event(mut out, move ev, line_no, max_lines)?
+            continue
+        }
+
+        if record_type == "assistant" {
+            let llm_event_key = uuid.clone()
+            let should_emit_llm = true
+            if message_id is .Some(mid) {
+                let seen_key = "${session_id}:${mid}"
+                if find_seen_message(seen_messages, seen_key) is .Some(existing_key) {
+                    llm_event_key = existing_key
+                    should_emit_llm = false
+                } else {
+                    seen_messages.push(SeenMessage { key: seen_key, event_key: uuid.clone() })
+                }
+            }
+            if should_emit_llm {
+                let attrs = base_attrs(source_format, record_type)
+                insert_opt(mut attrs, "cli_version", rec.version)
+                insert_opt(mut attrs, "api_key", rec.apiKey)
+                attrs.insert("message_role", message_role ?? "assistant")
+                insert_opt(mut attrs, "model", if message_model is .Some(_) { message_model } else { rec.model })
+                insert_opt(mut attrs, "stop_reason", stop_reason)
+                if message_usage is .Some(usage) {
+                    insert_u64(mut attrs, "input_tokens", usage.input_tokens)
+                    insert_u64(mut attrs, "output_tokens", usage.output_tokens)
+                    insert_u64(mut attrs, "cache_creation_input_count", usage.cache_creation_input_tokens)
+                    insert_u64(mut attrs, "cache_read_input_count", usage.cache_read_input_tokens)
+                } else {
+                    insert_u64(mut attrs, "input_tokens", rec.inputTokens)
+                    insert_u64(mut attrs, "output_tokens", rec.outputTokens)
+                }
+                insert_u64(mut attrs, "duration_ms", rec.durationMs)
+                let ev = make_event(line_no, project_id, session_id, uuid, rec.parentUuid, "llm.response", timestamp, move attrs)?
+                push_event(mut out, move ev, line_no, max_lines)?
+            }
+            for i in 0..blocks.len() {
+                let block = blocks[i].clone()
+                if (block.r#type ?? "") != "tool_use" {
+                    continue
+                }
+                let tool_name = block.name ?? "unknown"
+                let command: Option<str> = .None
+                let file_path: Option<str> = .None
+                let search_path: Option<str> = .None
+                if block.input is .Some(input) {
+                    command = input.command
+                    file_path = input.file_path
+                    if input.path is .Some(path) {
+                        if tool_name == "Read" || tool_name == "Edit" || tool_name == "Write" || tool_name == "MultiEdit" {
+                            if file_path is .None {
+                                file_path = .Some(path.clone())
+                            }
+                        } else {
+                            search_path = .Some(path.clone())
+                        }
+                    }
+                }
+                pending.push(PendingTool {
+                    id: block.id ?? "${uuid}:${i}",
+                    session_id: session_id.clone(),
+                    project_id: project_id.clone(),
+                    parent_uuid: llm_event_key.clone(),
+                    timestamp: timestamp.clone(),
+                    tool_name: tool_name,
+                    command: command,
+                    file_path: file_path,
+                    search_path: search_path,
+                })
+            }
+            continue
+        }
+
+        if record_type == "system" {
+            let subtype = rec.subtype ?? ""
+            let event_type = match subtype {
+                "api_error" => "exception.raised"
+                "turn_duration" => "agent.completed"
+                "init" => "session.started"
+                "" => "session.started"
+                _ => "annotation.created"
+            }
+            let attrs = base_attrs(source_format, record_type)
+            insert_opt(mut attrs, "cli_version", rec.version)
+            insert_opt(mut attrs, "api_key", rec.apiKey)
+            insert_opt(mut attrs, "source_subtype", rec.subtype)
+            insert_opt(mut attrs, "model", rec.model)
+            insert_u64(mut attrs, "duration_ms", rec.durationMs)
+            if subtype == "api_error" {
+                attrs.insert("operation_status", "error")
+            } else if subtype == "turn_duration" {
+                attrs.insert("operation_status", "success")
+            }
+            let ev = make_event(line_no, project_id, session_id, uuid, rec.parentUuid, event_type, timestamp, move attrs)?
+            push_event(mut out, move ev, line_no, max_lines)?
+            continue
+        }
+    }
+
+    for item in pending {
+        let completed_key = "${item.session_id}:${item.id}"
+        if contains_str(completed_keys, completed_key) {
+            continue
+        }
+        let attrs = base_attrs("claude-code-transcript-v1", "assistant")
+        attrs.insert("tool_name", item.tool_name.clone())
+        attrs.insert("tool_call_id", item.id.clone())
+        attrs.insert("operation_status", "unknown")
+        insert_opt(mut attrs, "command", item.command)
+        insert_opt(mut attrs, "file_path", item.file_path)
+        insert_opt(mut attrs, "search_path", item.search_path)
+        let ev = make_event(line_no, item.project_id, item.session_id, item.id, .Some(item.parent_uuid.clone()), "tool.started", item.timestamp, move attrs)?
+        push_event(mut out, move ev, line_no, max_lines)?
     }
     out
 }

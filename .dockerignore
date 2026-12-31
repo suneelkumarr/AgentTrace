@@ -1,0 +1,10 @@
+.git
+**/node_modules
+**/dist
+**/target
+**/__pycache__
+.p0-*
+*.db
+*.db-shm
+*.db-wal
+docs/assets/*.mp4
