@@ -21,6 +21,6 @@ The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bou
 | `GET` | `/v1/traces` | List traces (`session_id`, `status`, `q`, `limit`, `offset`) |
 | `GET` | `/v1/traces/{id}` | Get full trace details (`trace`, `spans`, `events`) |
 | `GET` | `/v1/export/{id}` | Export trace as downloadable JSON attachment |
-| `GET` | `/v1/export/{id}/report` | Export a privacy-preserving markdown debugging report (`text/markdown; charset=utf-8`) for a trace; 404 when unknown |
+| `GET` | `/v1/export/{id}/report` | Export a privacy-preserving debugging report for a trace; markdown by default (`text/markdown; charset=utf-8`), standalone HTML with `?format=html` (`text/html; charset=utf-8`); 400 for an invalid format and 404 when unknown |
 | `GET` | `/v1/metrics/overview` | Aggregate overview counts |
 | `POST` | `/v1/cost/estimate` | Estimate token cost from a validated dated `ModelPrice` table; optional `as_of_date` selects the latest price effective on or before that date, and unavailable pricing returns `estimated_usd: null` with a status and reason |

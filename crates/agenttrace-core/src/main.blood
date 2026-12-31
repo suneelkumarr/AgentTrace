@@ -7,16 +7,19 @@ priv fn usage_text() -> str {
     Usage:
       agenttrace-core init [--db PATH]
       agenttrace-core serve [--db PATH] [--host HOST] [--port PORT]
-      agenttrace-core import <jsonl_path> [--format canonical|claude-code|codex|opencode] [--dry-run] [--db PATH]
+      agenttrace-core import <jsonl_path> [--format canonical|claude-code|codex|opencode | --plugin MANIFEST] [--dry-run] [--db PATH]
       agenttrace-core inspect <trace_id> [--db PATH]
       agenttrace-core export <trace_id> [--db PATH]
-      agenttrace-core report <trace_id> [--db PATH]
+      agenttrace-core report <trace_id> [--format markdown|html] [--db PATH]
       agenttrace-core sessions [--db PATH] [--limit N]
       agenttrace-core overview [--db PATH]
       agenttrace-core analyze <session_id> [--db PATH]
       agenttrace-core compare <left_session_id> <right_session_id> [--db PATH]
       agenttrace-core prune <session_id> [--db PATH]
       agenttrace-core doctor [--db PATH]
+      agenttrace-core mcp [--db PATH]
+      agenttrace-core plugins list
+      agenttrace-core plugins validate <manifest_path>
       agenttrace-core version
       agenttrace-core --help
     """
@@ -72,6 +75,53 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
     }
 
     let db_path = parse_flag_value(args, "--db") ?? "agenttrace.db"
+
+    if cmd == "mcp" {
+        return agenttrace_core.api.run_mcp_stdio(db_path)
+    }
+
+    if cmd == "plugins" {
+        if args.len() < 2 {
+            write_line("error: missing plugins subcommand\n${usage_text()}")
+            return 2
+        }
+        let subcommand = args[1].clone()
+        if subcommand == "list" {
+            if args.len() != 2 {
+                write_line("error: plugins list does not accept arguments")
+                return 2
+            }
+            write_line(std.json.encode(agenttrace_core.plugins.built_in_plugins()))
+            return 0
+        }
+        if subcommand == "validate" {
+            if args.len() != 3 {
+                write_line("error: missing <manifest_path>\n${usage_text()}")
+                return 2
+            }
+            let manifest_path = args[2].clone()
+            let manifest_content = std.sys.Fs.read_text(manifest_path) catch {
+                std.sys.IoError { .. } => {
+                    write_line("error: failed to read '${manifest_path}'")
+                    return 1
+                }
+                std.Malformed { .. } => {
+                    write_line("error: '${manifest_path}' is not valid UTF-8")
+                    return 1
+                }
+            }
+            let manifest = agenttrace_core.plugins.parse_manifest(manifest_content) catch {
+                agenttrace_core.plugins.PluginError { line, reason } => {
+                    write_line("error: invalid plugin manifest '${manifest_path}': ${reason}")
+                    return 1
+                }
+            }
+            write_line(std.json.encode(agenttrace_core.plugins.manifest_descriptor(manifest)))
+            return 0
+        }
+        write_line("error: unsupported plugins subcommand '${subcommand}' (expected list or validate)")
+        return 2
+    }
 
     if cmd == "init" {
         agenttrace_core.storage.init_database(db_path) catch {
@@ -136,7 +186,13 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
             return 2
         }
         let jsonl_path = args[1].clone()
-        let format = parse_flag_value(args, "--format") ?? "canonical"
+        let format_opt = parse_flag_value(args, "--format")
+        let plugin_path = parse_flag_value(args, "--plugin")
+        if format_opt is .Some(_) && plugin_path is .Some(_) {
+            write_line("error: --format and --plugin are mutually exclusive")
+            return 2
+        }
+        let format = format_opt ?? "canonical"
         let content = std.sys.Fs.read_text(jsonl_path) catch {
             std.sys.IoError { .. } => {
                 write_line("error: failed to read '${jsonl_path}'")
@@ -147,7 +203,31 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
                 return 1
             }
         }
-        let events = match format {
+        let events = if plugin_path is .Some(manifest_path) {
+            let manifest_content = std.sys.Fs.read_text(manifest_path) catch {
+                std.sys.IoError { .. } => {
+                    write_line("error: failed to read plugin manifest '${manifest_path}'")
+                    return 1
+                }
+                std.Malformed { .. } => {
+                    write_line("error: plugin manifest '${manifest_path}' is not valid UTF-8")
+                    return 1
+                }
+            }
+            let manifest = agenttrace_core.plugins.parse_manifest(manifest_content) catch {
+                agenttrace_core.plugins.PluginError { line, reason } => {
+                    write_line("error: invalid plugin manifest '${manifest_path}': ${reason}")
+                    return 1
+                }
+            }
+            agenttrace_core.plugins.import_jsonl(manifest, content, 100000) catch {
+                agenttrace_core.plugins.PluginError { line, reason } => {
+                    write_line("error: plugin import line ${line}: ${reason}")
+                    return 1
+                }
+            }
+        } else {
+            match format {
             "canonical" => agenttrace_core.ingestion.ingest_jsonl(content, 100000) catch {
                 agenttrace_core.ingestion.JsonlError { line, reason } => {
                     write_line("error: JSONL line ${line}: ${reason}")
@@ -175,6 +255,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
             _ => {
                 write_line("error: unsupported --format '${format}' (expected canonical|claude-code|codex|opencode)")
                 return 2
+            }
             }
         }
         let deduped = agenttrace_core.correlation.dedup_events(events)
@@ -226,6 +307,11 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
             return 2
         }
         let trace_id = args[1].clone()
+        let format = parse_flag_value(args, "--format") ?? "markdown"
+        if format != "markdown" && format != "html" {
+            write_line("error: invalid --format value '${format}' (expected markdown or html)")
+            return 2
+        }
         agenttrace_core.storage.init_database(db_path) catch {
             err => {
                 write_line("error: database init failed: ${bsqlite.error_text(err)}")
@@ -239,7 +325,11 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
             }
         }
         if detail is .Some(d) {
-            write_line(agenttrace_core.analytics.render_trace_markdown(move d))
+            if format == "html" {
+                write_line(agenttrace_core.analytics.render_trace_html(move d))
+            } else {
+                write_line(agenttrace_core.analytics.render_trace_markdown(move d))
+            }
             return 0
         } else {
             write_line("error: trace '${trace_id}' not found")

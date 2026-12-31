@@ -11,6 +11,7 @@ AgentTrace provides isolated, format-specific importers that normalize coding-ag
 | **Codex** | `codex` | `POST /v1/import/codex` | [`integrations/codex/sample.jsonl`](../../integrations/codex/sample.jsonl) |
 | **OpenCode** | `opencode` | `POST /v1/import/opencode` | [`integrations/opencode/sample-export.json`](../../integrations/opencode/sample-export.json) |
 | **OpenTelemetry** | `canonical` (via mapper) | `POST /v1/events/jsonl` | [`integrations/opentelemetry/otlp_to_agenttrace.py`](../../integrations/opentelemetry/otlp_to_agenttrace.py) |
+| **Declarative plugin** | `--plugin <manifest>` | — (local CLI only) | [`examples/plugins/generic-agent.plugin.json`](../../examples/plugins/generic-agent.plugin.json) |
 
 ## Format Scope & Limitations
 
@@ -20,10 +21,16 @@ AgentTrace provides isolated, format-specific importers that normalize coding-ag
 - The OpenCode importer supports real session exports from `opencode export [sessionID]` (`opencode-export-v1`), including `--sanitize` exports, as well as the legacy synthetic `opencode-jsonl-v1` fixture format. Assistant messages become LLM usage events, tool parts keep their status, duration, command or file path, and exit code when present, and patch parts become per-file modification events. Prompts, reasoning, assistant text, snapshots, and tool outputs are not imported; the session directory is reduced to a sanitized project name.
 - Local prompt-history files such as `~/.claude/history.jsonl` (`display`, `pastedContents`, `project`, `sessionId`, `timestamp`) and `~/.codex/history.jsonl` (`session_id`, `text`, `ts`) use a separate prompt-history schema without the session transcript fields and are **not** supported by the session importers.
 - `scripts/validate-real-providers.py` validates the importers end to end against real local sessions: it imports a median-sized Claude Code transcript, a median-sized Codex rollout, and an OpenCode export into temporary databases, checks event/tool/token coverage, forbidden transcript keys, and re-import idempotency, prints aggregate counts only, and deletes the temporary databases.
+- Declarative importer plugins support simple JSONL formats through a versioned JSON manifest with bounded scalar field mappings. Plugins contain no executable code, cannot map sensitive fields or reserved provenance attributes, and are loaded only from a manifest path explicitly supplied to the local CLI. Transformed events use plugin-scoped IDs and pass through the same canonical validation and redaction as built-in importers. Stateful or multi-record formats still require a built-in importer.
 
 ## CLI Example
 
 ```bash
 agenttrace-core import integrations/claude-code/sample.jsonl --format claude-code --db agenttrace.db
 agenttrace-core inspect claude-code:demo-repo:cc_demo_01 --db agenttrace.db
+
+agenttrace-core plugins list
+agenttrace-core plugins validate examples/plugins/generic-agent.plugin.json
+agenttrace-core import examples/plugins/generic-agent.jsonl --plugin examples/plugins/generic-agent.plugin.json --db agenttrace.db
+agenttrace-core inspect generic-agent:demo:t1 --db agenttrace.db
 ```

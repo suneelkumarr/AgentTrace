@@ -79,6 +79,7 @@ Important consequences of that flow:
 |---|---|---|
 | Core entry point | [`crates/agenttrace-core/src/main.blood`](../crates/agenttrace-core/src/main.blood) | CLI commands, server startup, host/port validation |
 | Provider importers | [`crates/agenttrace-core/src/ingestion/`](../crates/agenttrace-core/src/ingestion/) | Claude Code, Codex, OpenCode, and canonical JSONL ingestion |
+| Declarative plugins | [`crates/agenttrace-core/src/plugins/`](../crates/agenttrace-core/src/plugins/) | Versioned importer manifests, built-in registry descriptors, field mapping, and plugin ID scoping |
 | Event parser | [`crates/agenttrace-core/src/parser/event.blood`](../crates/agenttrace-core/src/parser/event.blood) | Canonical `AgentEvent` shape |
 | Validation/redaction | [`crates/agenttrace-core/src/normalization/normalize.blood`](../crates/agenttrace-core/src/normalization/normalize.blood) | Canonical event types and pre-persistence secret redaction |
 | Correlation | [`crates/agenttrace-core/src/correlation/`](../crates/agenttrace-core/src/correlation/) | Trace/session/span relationships, orphan and cycle handling |
@@ -104,6 +105,19 @@ Also update:
 - [`docs/integrations/README.md`](integrations/README.md)
 - the HTTP import route only if the provider name or request contract changes
 - [`scripts/test-http-boundary.sh`](../scripts/test-http-boundary.sh) if a new ingestion route is added
+
+### Add a declarative importer plugin
+
+For a simple JSONL format, start from [`examples/plugins/generic-agent.plugin.json`](../examples/plugins/generic-agent.plugin.json) instead of adding core code. A manifest maps scalar fields with bounded dotted paths into the canonical event model and may add operational attributes or constants. It must not map prompts, reasoning, assistant text, tool outputs, credentials, cookies, authorization data, environment data, or other sensitive fields; validation rejects those mappings and the reserved `source`/`source_format` attributes.
+
+Validate and test the manifest locally:
+
+```bash
+agenttrace-core plugins validate path/to/plugin.json
+agenttrace-core import path/to/events.jsonl --plugin path/to/plugin.json --dry-run
+```
+
+Plugin IDs are scoped by plugin and project, and transformed events still pass through canonical validation and redaction. Complex stateful formats belong in a built-in importer; executable plugins require a new ADR covering sandboxing, permissions, signing, and resource limits. See [ADR-003](architecture/decisions/ADR-003-declarative-plugin-architecture.md).
 
 ### Change redaction
 

@@ -125,6 +125,11 @@ fn parse_u64_or(params: Map<str, str>, key: str, fallback: u64) -> u64 {
     }
 }
 
+fn report_filename(trace_id: str, extension: str) -> str {
+    let safe = trace_id.replace("\"", "_").replace("/", "_").replace("\\", "_").replace("\r", "_").replace("\n", "_")
+    "trace-${safe}.${extension}"
+}
+
 pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/v1/health", 1)?
@@ -424,12 +429,21 @@ pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, st
                 if tid.is_empty() {
                     return http.Response.error_json(400, "missing_trace_id", "Trace ID is required")
                 }
+                let q = parse_query_params(req.query())
+                let format = q.get_cloned("format") ?? "markdown"
+                if format != "markdown" && format != "html" {
+                    return http.Response.error_json(400, "invalid_format", "Format must be markdown or html")
+                }
                 let detail = agenttrace_core.query.get_trace_detail(db_path, tid) catch {
                     err => return http.Response.error_json(500, "storage_error", bsqlite.error_text(err))
                 }
                 if detail is .Some(d) {
+                    if format == "html" {
+                        let html = agenttrace_core.analytics.render_trace_html(move d)
+                        return http.Response.text(200, html).with_header("Content-Type", "text/html; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"${report_filename(tid, "html")}\"").with_header("X-Content-Type-Options", "nosniff").with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+                    }
                     let md = agenttrace_core.analytics.render_trace_markdown(move d)
-                    http.Response.text(200, md).with_header("Content-Disposition", "attachment; filename=\"trace-${tid}.md\"")
+                    http.Response.text(200, md).with_header("Content-Type", "text/markdown; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"${report_filename(tid, "md")}\"").with_header("X-Content-Type-Options", "nosniff")
                 } else {
                     http.Response.error_json(404, "trace_not_found", "Trace not found")
                 }

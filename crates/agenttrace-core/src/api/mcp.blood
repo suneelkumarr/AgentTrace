@@ -1,0 +1,510 @@
+namespace agenttrace_core.api
+
+const MCP_PROTOCOL_VERSION: str = "2024-11-05"
+const MCP_MAX_REQUEST_BYTES: u64 = 65536
+const MCP_MAX_RESULT_BYTES: u64 = 131072
+const MCP_DEFAULT_LIMIT: u64 = 25
+const MCP_MAX_LIMIT: u64 = 100
+
+@derive(std.Json, Copy)
+pub struct McpAnnotations {
+    pub readOnlyHint: bool
+}
+
+@derive(std.Json)
+pub struct McpToolSpec {
+    pub name: str
+    pub description: str
+    pub inputSchema: std.json.Value
+    pub annotations: McpAnnotations
+}
+
+@derive(std.Json)
+pub struct McpContent {
+    pub type: str
+    pub text: str
+}
+
+@derive(std.Json)
+pub struct McpToolResult {
+    pub content: Vec<McpContent>
+    pub isError: bool
+}
+
+@derive(std.Json)
+pub struct McpErrorObject {
+    pub code: i64
+    pub message: str
+}
+
+@derive(std.Json, Copy)
+pub struct McpToolsCapability {
+    pub listChanged: bool
+}
+
+@derive(std.Json, Copy)
+pub struct McpCapabilities {
+    pub tools: McpToolsCapability
+}
+
+@derive(std.Json)
+pub struct McpServerInfo {
+    pub name: str
+    pub version: str
+}
+
+@derive(std.Json)
+pub struct McpInitializeResult {
+    pub protocolVersion: str
+    pub capabilities: McpCapabilities
+    pub serverInfo: McpServerInfo
+}
+
+@derive(std.Json)
+pub struct McpInitializeResponse {
+    pub jsonrpc: str
+    pub id: std.json.Value
+    pub result: McpInitializeResult
+}
+
+@derive(std.Json)
+pub struct McpToolsListResult {
+    pub tools: Vec<McpToolSpec>
+}
+
+@derive(std.Json)
+pub struct McpToolsListResponse {
+    pub jsonrpc: str
+    pub id: std.json.Value
+    pub result: McpToolsListResult
+}
+
+@derive(std.Json)
+pub struct McpPingResponse {
+    pub jsonrpc: str
+    pub id: std.json.Value
+    pub result: std.json.Value
+}
+
+fn mcp_ok(move id: std.json.Value, move text: str) -> str {
+    let bounded = if text.len() > MCP_MAX_RESULT_BYTES {
+        "${text[0..MCP_MAX_RESULT_BYTES]}\n...[truncated]"
+    } else {
+        text
+    }
+    let payload = McpToolResult {
+        content: [McpContent { type: "text", text: bounded }],
+        isError: false,
+    }
+    "{\"jsonrpc\":\"2.0\",\"id\":${std.json.encode(id)},\"result\":${std.json.encode(payload)}}"
+}
+
+fn mcp_error(move id: std.json.Value, code: i64, move message: str) -> str {
+    let error = McpErrorObject { code: code, message: message }
+    "{\"jsonrpc\":\"2.0\",\"id\":${std.json.encode(id)},\"error\":${std.json.encode(error)}}"
+}
+
+// Tool execution failures (for example, a trace that does not exist) are
+// reported inside the result with isError set, per the MCP specification;
+// protocol-level problems use JSON-RPC errors instead.
+fn mcp_tool_error(move id: std.json.Value, move message: str) -> str {
+    let bounded = if message.len() > MCP_MAX_RESULT_BYTES {
+        "${message[0..MCP_MAX_RESULT_BYTES]}\n...[truncated]"
+    } else {
+        message
+    }
+    let payload = McpToolResult {
+        content: [McpContent { type: "text", text: bounded }],
+        isError: true,
+    }
+    "{\"jsonrpc\":\"2.0\",\"id\":${std.json.encode(id)},\"result\":${std.json.encode(payload)}}"
+}
+
+fn value_field(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found: Option<std.json.Value> = try {
+        Option<std.json.Value>.Some(value.get(key)?)
+    } catch {
+        std.NotFound { .. } => Option<std.json.Value>.None
+    }
+    found
+}
+
+fn value_str(value: std.json.Value, key: str) -> Option<str> {
+    if value_field(value, key) is .Some(field) {
+        field.as_str()
+    } else {
+        Option<str>.None
+    }
+}
+
+fn arg_string(value: std.json.Value, key: str) -> Option<str> {
+    if value_field(value, key) is .Some(field) {
+        if field.as_str() is .Some(text) {
+            return Option<str>.Some(text)
+        }
+        if field.as_u64() is .Some(number) {
+            return Option<str>.Some("${number}")
+        }
+        if field.as_i64() is .Some(number) {
+            return Option<str>.Some("${number}")
+        }
+    }
+    Option<str>.None
+}
+
+// Tool arguments arrive as a JSON object whose values may be strings or
+// numbers; normalize the known keys to strings for the query layer.
+fn collect_args(arguments: Option<std.json.Value>) -> Map<str, str> {
+    let args = Map.new()
+    if arguments is .Some(object) {
+        for key in ["trace_id", "session_id", "project_id", "status", "q", "event_type", "limit", "offset", "format"] {
+            if arg_string(object, key) is .Some(value) {
+                args.insert(key.clone(), value)
+            }
+        }
+    }
+    args
+}
+
+fn schema_value(raw: str) -> std.json.Value {
+    let parsed: Option<std.json.Value> = try {
+        Option<std.json.Value>.Some(std.json.decode<std.json.Value>(raw)?)
+    } catch {
+        std.json.Bad { .. } => Option<std.json.Value>.None
+    }
+    if parsed is .Some(value) {
+        value
+    } else {
+        std.json.Value.Null
+    }
+}
+
+fn mcp_limit(args: Map<str, str>) -> u64 {
+    if args.get_view("limit") is .Some(raw) {
+        let parsed = std.text.parse_u64(raw.trim()) ?? MCP_DEFAULT_LIMIT
+        if parsed == 0 || parsed > MCP_MAX_LIMIT {
+            MCP_MAX_LIMIT
+        } else {
+            parsed
+        }
+    } else {
+        MCP_DEFAULT_LIMIT
+    }
+}
+
+fn mcp_offset(args: Map<str, str>) -> u64 {
+    if args.get_view("offset") is .Some(raw) {
+        std.text.parse_u64(raw.trim()) ?? 0
+    } else {
+        0
+    }
+}
+
+fn required_arg(args: Map<str, str>, key: str) -> Option<str> {
+    if args.get_view(key) is .Some(raw) {
+        let trimmed = raw.trim()
+        if trimmed.len() > 0 {
+            return Option<str>.Some(trimmed.clone())
+        }
+    }
+    Option<str>.None
+}
+
+fn tool_specs() -> Vec<McpToolSpec> {
+    [
+        McpToolSpec {
+            name: "get_trace",
+            description: "Get a trace's summary, spans, and redacted events by trace ID.",
+            inputSchema: schema_value("""
+{"type":"object","required":["trace_id"],"properties":{"trace_id":{"type":"string"}}}
+"""),
+            annotations: McpAnnotations { readOnlyHint: true },
+        },
+        McpToolSpec {
+            name: "list_traces",
+            description: "List stored traces with optional session/status/text filters and bounded pagination.",
+            inputSchema: schema_value("""
+{"type":"object","properties":{"session_id":{"type":"string"},"status":{"type":"string"},"q":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}}
+"""),
+            annotations: McpAnnotations { readOnlyHint: true },
+        },
+        McpToolSpec {
+            name: "list_sessions",
+            description: "List stored sessions with optional project/text filters and bounded pagination.",
+            inputSchema: schema_value("""
+{"type":"object","properties":{"project_id":{"type":"string"},"q":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}}
+"""),
+            annotations: McpAnnotations { readOnlyHint: true },
+        },
+        McpToolSpec {
+            name: "list_events",
+            description: "List stored redacted events with optional filters, newest ingested first.",
+            inputSchema: schema_value("""
+{"type":"object","properties":{"project_id":{"type":"string"},"session_id":{"type":"string"},"trace_id":{"type":"string"},"event_type":{"type":"string"},"q":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}}
+"""),
+            annotations: McpAnnotations { readOnlyHint: true },
+        },
+        McpToolSpec {
+            name: "analyze_session",
+            description: "Get session intelligence: repeated-command heuristics, failure categories, outcome coverage, and latency summary.",
+            inputSchema: schema_value("""
+{"type":"object","required":["session_id"],"properties":{"session_id":{"type":"string"}}}
+"""),
+            annotations: McpAnnotations { readOnlyHint: true },
+        },
+        McpToolSpec {
+            name: "get_trace_report",
+            description: "Render the privacy-preserving markdown or standalone HTML debugging report for a trace.",
+            inputSchema: schema_value("""
+{"type":"object","required":["trace_id"],"properties":{"trace_id":{"type":"string"},"format":{"type":"string","enum":["markdown","html"],"default":"markdown"}}}
+"""),
+            annotations: McpAnnotations { readOnlyHint: true },
+        },
+        McpToolSpec {
+            name: "get_overview",
+            description: "Get aggregate counts of projects, sessions, traces, errors, spans, and events.",
+            inputSchema: schema_value("""
+{"type":"object","properties":{}}
+"""),
+            annotations: McpAnnotations { readOnlyHint: true },
+        },
+    ]
+}
+
+fn dispatch_tool(db_path: str, id: std.json.Value, name: str, args: Map<str, str>) -> str needs { std.sys.Fs } {
+    if name == "get_trace" {
+        if required_arg(args, "trace_id") is .Some(tid) {
+            let detail = agenttrace_core.query.get_trace_detail(db_path, tid) catch {
+                err => return mcp_error(id.clone(), -32603, "storage_error: ${bsqlite.error_text(err)}")
+            }
+            if detail is .Some(d) {
+                mcp_ok(id.clone(), std.json.encode(d))
+            } else {
+                mcp_tool_error(id.clone(), "trace not found")
+            }
+        } else {
+            mcp_error(id.clone(), -32602, "trace_id is required")
+        }
+    } else if name == "list_traces" {
+        let traces = agenttrace_core.query.list_traces(
+            db_path,
+            required_arg(args, "session_id"),
+            required_arg(args, "status"),
+            required_arg(args, "q"),
+            mcp_limit(args),
+            mcp_offset(args),
+        ) catch {
+            err => return mcp_error(id.clone(), -32603, "storage_error: ${bsqlite.error_text(err)}")
+        }
+        mcp_ok(id.clone(), std.json.encode(traces))
+    } else if name == "list_sessions" {
+        let sessions = agenttrace_core.query.list_sessions(
+            db_path,
+            required_arg(args, "project_id"),
+            required_arg(args, "q"),
+            mcp_limit(args),
+            mcp_offset(args),
+        ) catch {
+            err => return mcp_error(id.clone(), -32603, "storage_error: ${bsqlite.error_text(err)}")
+        }
+        mcp_ok(id.clone(), std.json.encode(sessions))
+    } else if name == "list_events" {
+        let events = agenttrace_core.query.list_events(
+            db_path,
+            required_arg(args, "project_id"),
+            required_arg(args, "session_id"),
+            required_arg(args, "trace_id"),
+            required_arg(args, "event_type"),
+            required_arg(args, "q"),
+            mcp_limit(args),
+            mcp_offset(args),
+        ) catch {
+            err => return mcp_error(id.clone(), -32603, "storage_error: ${bsqlite.error_text(err)}")
+        }
+        mcp_ok(id.clone(), std.json.encode(events))
+    } else if name == "analyze_session" {
+        if required_arg(args, "session_id") is .Some(sid) {
+            let intel = agenttrace_core.analytics.analyze_session(db_path, sid) catch {
+                err => return mcp_error(id.clone(), -32603, "storage_error: ${bsqlite.error_text(err)}")
+            }
+            mcp_ok(id.clone(), std.json.encode(intel))
+        } else {
+            mcp_error(id.clone(), -32602, "session_id is required")
+        }
+    } else if name == "get_trace_report" {
+        if required_arg(args, "trace_id") is .Some(tid) {
+            let format = required_arg(args, "format") ?? "markdown"
+            if format != "markdown" && format != "html" {
+                return mcp_error(id.clone(), -32602, "format must be markdown or html")
+            }
+            let detail = agenttrace_core.query.get_trace_detail(db_path, tid) catch {
+                err => return mcp_error(id.clone(), -32603, "storage_error: ${bsqlite.error_text(err)}")
+            }
+            if detail is .Some(d) {
+                if format == "html" {
+                    mcp_ok(id.clone(), agenttrace_core.analytics.render_trace_html(move d))
+                } else {
+                    mcp_ok(id.clone(), agenttrace_core.analytics.render_trace_markdown(move d))
+                }
+            } else {
+                mcp_tool_error(id.clone(), "trace not found")
+            }
+        } else {
+            mcp_error(id.clone(), -32602, "trace_id is required")
+        }
+    } else if name == "get_overview" {
+        let metrics = agenttrace_core.analytics.get_overview_metrics(db_path) catch {
+            err => return mcp_error(id.clone(), -32603, "storage_error: ${bsqlite.error_text(err)}")
+        }
+        mcp_ok(id.clone(), std.json.encode(metrics))
+    } else {
+        mcp_error(id.clone(), -32602, "unknown tool: ${name}")
+    }
+}
+
+// Handles one newline-delimited JSON-RPC 2.0 MCP message and returns a response
+// line (empty for notifications). The request ID is echoed verbatim, whether the
+// client sent a number or a string. The database is initialized lazily so
+// initialize/tools/list work without an existing DB.
+pub fn handle_mcp_line(db_path: str, move line: str) -> str needs { std.sys.Fs } {
+    if line.trim().is_empty() {
+        return ""
+    }
+    if line.len() > MCP_MAX_REQUEST_BYTES {
+        return mcp_error(std.json.Value.Null, -32700, "request line too long")
+    }
+    let parsed: Option<std.json.Value> = try {
+        Option<std.json.Value>.Some(std.json.decode<std.json.Value>(line)?)
+    } catch {
+        std.json.Bad { .. } => Option<std.json.Value>.None
+    }
+    let root = if parsed is .Some(value) {
+        value
+    } else {
+        return mcp_error(std.json.Value.Null, -32700, "invalid JSON-RPC request")
+    }
+    if !root.is_object() {
+        return mcp_error(std.json.Value.Null, -32600, "invalid JSON-RPC request")
+    }
+    let has_id = if value_field(root, "id") is .Some(_) { true } else { false }
+    let id = if value_field(root, "id") is .Some(value) {
+        value
+    } else {
+        std.json.Value.Null
+    }
+    if has_id && !id.is_null() && !id.is_str() && !id.is_number() {
+        return mcp_error(std.json.Value.Null, -32600, "id must be a string, number, or null")
+    }
+    if (value_str(root, "jsonrpc") ?? "") != "2.0" {
+        return mcp_error(id.clone(), -32600, "jsonrpc must be 2.0")
+    }
+    let method = value_str(root, "method") ?? ""
+    if !has_id {
+        return ""
+    }
+    if method.is_empty() {
+        return mcp_error(id.clone(), -32600, "method is required")
+    }
+    if method == "initialize" {
+        let requested_version = if value_field(root, "params") is .Some(params) {
+            value_str(params, "protocolVersion") ?? MCP_PROTOCOL_VERSION
+        } else {
+            MCP_PROTOCOL_VERSION
+        }
+        let protocol_version = if requested_version == "2025-06-18" || requested_version == "2025-03-26" || requested_version == MCP_PROTOCOL_VERSION {
+            requested_version
+        } else {
+            MCP_PROTOCOL_VERSION
+        }
+        return std.json.encode(McpInitializeResponse {
+            jsonrpc: "2.0",
+            id: id.clone(),
+            result: McpInitializeResult {
+                protocolVersion: protocol_version,
+                capabilities: McpCapabilities { tools: McpToolsCapability { listChanged: false } },
+                serverInfo: McpServerInfo { name: "agenttrace", version: "0.2.0" },
+            },
+        })
+    }
+    if method == "ping" {
+        return std.json.encode(McpPingResponse {
+            jsonrpc: "2.0",
+            id: id.clone(),
+            result: schema_value("{}"),
+        })
+    }
+    if method == "tools/list" {
+        return std.json.encode(McpToolsListResponse {
+            jsonrpc: "2.0",
+            id: id.clone(),
+            result: McpToolsListResult { tools: tool_specs() },
+        })
+    }
+    if method == "tools/call" {
+        let nested_name = if value_field(root, "params") is .Some(params) {
+            value_str(params, "name")
+        } else {
+            Option<str>.None
+        }
+        let tool_name = if nested_name is .Some(name) {
+            name
+        } else if value_str(root, "name") is .Some(name) {
+            name
+        } else {
+            return mcp_error(id.clone(), -32602, "tool name is required")
+        }
+        let nested_args = if value_field(root, "params") is .Some(params) {
+            value_field(params, "arguments")
+        } else {
+            Option<std.json.Value>.None
+        }
+        let arguments = if nested_args is .Some(value) {
+            Option<std.json.Value>.Some(value)
+        } else {
+            value_field(root, "arguments")
+        }
+        let _init = agenttrace_core.storage.init_database(db_path) catch {
+            err => return mcp_error(id.clone(), -32603, "database init failed: ${bsqlite.error_text(err)}")
+        }
+        return dispatch_tool(db_path, id, tool_name, collect_args(arguments))
+    }
+    mcp_error(id, -32601, "unknown method: ${method}")
+}
+
+// Runs newline-delimited JSON-RPC 2.0 MCP over stdin/stdout. Oversized or
+// non-UTF-8 lines are rejected without terminating the loop.
+pub fn run_mcp_stdio(db_path: str) -> u8 needs { std.sys.Host } {
+    let reader = std.io.StdinLineReader.new(.{})
+    loop {
+        let next = reader.next_line() catch {
+            std.sys.IoError { .. } => break
+            std.io.TooLong { .. } => {
+                let _ = std.sys.Stdio.write_out("${mcp_error(std.json.Value.Null, -32700, "request line too long")}\n") catch { err => { let _ = dbg(err) } }
+                continue
+            }
+            std.Malformed { .. } => {
+                let _ = std.sys.Stdio.write_out("${mcp_error(std.json.Value.Null, -32700, "invalid UTF-8 request line")}\n") catch { err => { let _ = dbg(err) } }
+                continue
+            }
+        }
+        if next is .None {
+            break
+        }
+        let line = if next is .Some(value) {
+            value
+        } else {
+            break
+        }
+        let response = handle_mcp_line(db_path, line)
+        if response.len() > 0 {
+            let written = std.sys.Stdio.write_out("${response}\n") catch {
+                err => {
+                    let _ = std.sys.Stdio.write_err_bytes("agenttrace mcp: write failed\n") catch { write_err => { let _ = dbg(write_err) } }
+                    return 1
+                }
+            }
+            let _ = written
+        }
+    }
+    0
+}

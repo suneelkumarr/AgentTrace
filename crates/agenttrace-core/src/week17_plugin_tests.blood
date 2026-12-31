@@ -1,0 +1,135 @@
+namespace agenttrace_core
+
+fn sample_plugin_manifest() -> str {
+    """
+    {
+      "schema_version": "1.0",
+      "id": "generic-agent",
+      "name": "Generic Agent",
+      "version": "1.0.0",
+      "kind": "importer",
+      "description": "Imports generic agent JSONL.",
+      "input_format": "jsonl",
+      "mappings": {
+        "event_id": "id",
+        "project_id": "project",
+        "session_id": "session",
+        "trace_id": "trace",
+        "span_id": "span",
+        "parent_span_id": "parent",
+        "event_type": "kind",
+        "timestamp": "ts"
+      },
+      "attributes": {
+        "tool_name": "meta.tool",
+        "duration_ms": "meta.duration",
+        "command": "command"
+      },
+      "constants": {
+        "operation_status": "error"
+      }
+    }
+    """
+}
+
+fn sample_plugin_record() -> str {
+    "{\"id\":\"e1\",\"project\":\"demo\",\"session\":\"s1\",\"trace\":\"t1\",\"span\":\"sp1\",\"parent\":null,\"kind\":\"command.executed\",\"ts\":\"2026-12-28T10:00:00Z\",\"meta\":{\"tool\":\"Bash\",\"duration\":25},\"command\":\"curl -H Authorization:Bearer plugin_secret http://localhost\"}"
+}
+
+fn assert_plugin_manifest_rejected(raw: str) {
+    let result: Option<str> = try {
+        .Some((agenttrace_core.plugins.parse_manifest(raw)?).id)
+    } catch {
+        agenttrace_core.plugins.PluginError { .. } => .None
+    }
+    assert result is .None
+}
+
+fn assert_plugin_import_rejected(raw: str, max_lines: u64) {
+    let manifest_result: Option<agenttrace_core.plugins.PluginManifest> = try {
+        .Some(agenttrace_core.plugins.parse_manifest(sample_plugin_manifest())?)
+    } catch {
+        agenttrace_core.plugins.PluginError { .. } => .None
+    }
+    if manifest_result is .Some(manifest) {
+        let result: Option<u64> = try {
+            .Some(agenttrace_core.plugins.import_jsonl(manifest, raw, max_lines)?.len())
+        } catch {
+            agenttrace_core.plugins.PluginError { .. } => .None
+        }
+        assert result is .None
+    } else {
+        assert false
+    }
+}
+
+test "declarative_plugin_import_scopes_ids_and_redacts_secrets" {
+    let manifest = agenttrace_core.plugins.parse_manifest(sample_plugin_manifest())?
+    let events = agenttrace_core.plugins.import_jsonl(manifest, sample_plugin_record(), 100)?
+    assert events.len() == 1
+    let event = events[0]
+    assert event.event_id == "generic-agent:demo:s1:e1"
+    assert event.project_id == "demo"
+    assert event.session_id == "generic-agent:demo:s1"
+    assert event.trace_id == "generic-agent:demo:t1"
+    assert event.span_id == "generic-agent:demo:s1:sp1"
+    assert event.parent_span_id is .None
+    assert event.event_type == "command.executed"
+    if event.attributes is .Some(attrs) {
+        assert attrs.get_cloned("tool_name") == .Some("Bash")
+        assert attrs.get_cloned("duration_ms") == .Some("25")
+        assert attrs.get_cloned("operation_status") == .Some("error")
+        assert attrs.get_cloned("command") == .Some("[REDACTED]")
+        assert attrs.get_cloned("source") == .Some("generic-agent")
+        assert attrs.get_cloned("source_format") == .Some("plugin:generic-agent@1.0.0")
+    } else {
+        assert false
+    }
+}
+
+test "plugin_manifest_validation_rejects_unsafe_or_unsupported_manifests" {
+    assert_plugin_manifest_rejected(sample_plugin_manifest().replace("\"schema_version\": \"1.0\"", "\"schema_version\": \"2.0\""))
+    assert_plugin_manifest_rejected(sample_plugin_manifest().replace("\"kind\": \"importer\"", "\"kind\": \"executable\""))
+    assert_plugin_manifest_rejected(sample_plugin_manifest().replace("\"id\": \"generic-agent\"", "\"id\": \"../escape\""))
+    assert_plugin_manifest_rejected(sample_plugin_manifest().replace("\"event_id\": \"id\",", ""))
+    assert_plugin_manifest_rejected(sample_plugin_manifest().replace("\"tool_name\": \"meta.tool\"", "\"safe_label\": \"meta.prompt\""))
+    assert_plugin_manifest_rejected(sample_plugin_manifest().replace("\"tool_name\": \"meta.tool\"", "\"source\": \"meta.tool\""))
+    assert_plugin_manifest_rejected("{not-json")
+}
+
+test "plugin_import_rejects_missing_nested_and_excess_records" {
+    assert_plugin_import_rejected("{\"id\":\"e1\",\"project\":\"demo\",\"session\":\"s1\",\"trace\":\"t1\",\"span\":\"sp1\",\"kind\":\"command.executed\"}", 100)
+    assert_plugin_import_rejected(sample_plugin_record().replace("\"tool\":\"Bash\"", "\"tool\":{\"name\":\"Bash\"}"), 100)
+    assert_plugin_import_rejected("${sample_plugin_record()}\n${sample_plugin_record()}", 1)
+    assert_plugin_import_rejected("{not-json", 100)
+}
+
+test "built_in_plugin_registry_has_unique_importers" {
+    let plugins = agenttrace_core.plugins.built_in_plugins()
+    assert plugins.len() == 4
+    let ids: Vec<str> = []
+    for plugin in plugins {
+        assert plugin.kind == "importer"
+        assert plugin.source == "built-in"
+        for existing in ids {
+            assert existing != plugin.id
+        }
+        ids.push(plugin.id.clone())
+    }
+    assert ids[0] == "canonical"
+    assert ids[1] == "claude-code"
+    assert ids[2] == "codex"
+    assert ids[3] == "opencode"
+}
+
+test "declarative_plugin_import_is_deterministic" {
+    let left_manifest = agenttrace_core.plugins.parse_manifest(sample_plugin_manifest())?
+    let right_manifest = agenttrace_core.plugins.parse_manifest(sample_plugin_manifest())?
+    let left = agenttrace_core.plugins.import_jsonl(left_manifest, sample_plugin_record(), 100)?
+    let right = agenttrace_core.plugins.import_jsonl(right_manifest, sample_plugin_record(), 100)?
+    assert left.len() == right.len()
+    assert left[0].event_id == right[0].event_id
+    assert left[0].session_id == right[0].session_id
+    assert left[0].trace_id == right[0].trace_id
+    assert left[0].timestamp == right[0].timestamp
+}

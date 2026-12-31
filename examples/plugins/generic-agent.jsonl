@@ -1,0 +1,1 @@
+{"id":"e1","project":"demo","session":"s1","trace":"t1","span":"sp1","parent":null,"kind":"command.executed","ts":"2026-12-28T10:00:00Z","meta":{"tool":"Bash","duration":25},"command":"blood test"}

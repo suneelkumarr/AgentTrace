@@ -50,7 +50,7 @@ See [AGENTTRACE_8_WEEK_ROADMAP.md](docs/development/AGENTTRACE_8_WEEK_ROADMAP.md
 - OpenTelemetry ingestion *(starter OTLP JSON mapper in `integrations/opentelemetry/`)*
 - Python SDK & Node.js SDK *(starter zero-dep HTTP clients in `sdks/python/` & `sdks/node/`)*
 - Multi-agent visualization *(starter example in `examples/multi-agent/`)*
-- MCP server for querying traces *(planned)*
-- Exportable debugging reports *(trace JSON export and privacy-preserving markdown reports implemented; HTML reports planned)*
-- Plugin architecture *(planned)*
+- MCP server for querying traces *(implemented as a local stdio server in the Blood core with seven read-only query tools)*
+- Exportable debugging reports *(trace JSON export and privacy-preserving markdown and standalone HTML reports implemented)*
+- Plugin architecture *(implemented as versioned declarative importer manifests with a built-in registry; no executable plugin code)*
 - Optional remote team collaboration *(planned)*

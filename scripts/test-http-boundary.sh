@@ -367,9 +367,23 @@ check_contains('GET report redaction', body, '[REDACTED]')
 check_not_contains('GET report leaks secret', body, 'http_event_secret')
 check_contains('GET report evidence boundary', body, 'Excluded: prompts, reasoning')
 
+status, body = request('GET', '/v1/export/http_event_trace/report?format=html')
+check_status('GET /v1/export/http_event_trace/report?format=html', status, 200, body)
+check_contains('GET HTML report doctype', body, '<!doctype html>')
+check_contains('GET HTML report trace ID', body, 'http_event_trace')
+check_contains('GET HTML report redaction', body, '[REDACTED]')
+check_contains('GET HTML report CSP', body, 'Content-Security-Policy')
+check_not_contains('GET HTML report leaks secret', body, 'http_event_secret')
+check_not_contains('GET HTML report contains script', body, '<script')
+check_contains('GET HTML report evidence boundary', body, 'Excluded: prompts, reasoning')
+
+status, body = request('GET', '/v1/export/http_event_trace/report?format=pdf')
+check_status('GET /v1/export/http_event_trace/report?format=pdf', status, 400, body)
+check_contains('GET report invalid format reason', body, 'invalid_format')
+
 status, body = request('GET', '/v1/export/does-not-exist/report')
 check_status('GET /v1/export/does-not-exist/report', status, 404, body)
 check_contains('GET report 404 reason', body, 'trace_not_found')
 
-print('HTTP boundary suite passed for /v1/events, /v1/traces, /v1/events/jsonl, /v1/import/{canonical,claude-code,codex,opencode}, and /v1/export/{id}/report: valid, duplicate, malformed, validation, invalid UTF-8, oversized, and redaction checks.')
+print('HTTP boundary suite passed for /v1/events, /v1/traces, /v1/events/jsonl, /v1/import/{canonical,claude-code,codex,opencode}, and /v1/export/{id}/report markdown/HTML formats: valid, duplicate, malformed, validation, invalid UTF-8, oversized, and redaction checks.')
 PY

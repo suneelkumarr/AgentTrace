@@ -1,0 +1,99 @@
+namespace agenttrace_core
+
+test "mcp_initialize_and_tools_list_are_read_only" {
+    provide { std.sys.Host } {
+        let init = agenttrace_core.api.handle_mcp_line("unused.db", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}")
+        assert init.contains("\"protocolVersion\":\"2024-11-05\"")
+        assert init.contains("\"name\":\"agenttrace\"")
+        assert init.contains("\"id\":1")
+
+        let list = agenttrace_core.api.handle_mcp_line("unused.db", "{\"jsonrpc\":\"2.0\",\"id\":\"req-2\",\"method\":\"tools/list\"}")
+        assert list.contains("\"name\":\"get_trace\"")
+        assert list.contains("\"name\":\"list_traces\"")
+        assert list.contains("\"name\":\"analyze_session\"")
+        assert list.contains("\"name\":\"get_trace_report\"")
+        assert list.contains("\"readOnlyHint\":true")
+        assert list.contains("\"id\":\"req-2\"")
+
+        let newer_init = agenttrace_core.api.handle_mcp_line("unused.db", "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}")
+        assert newer_init.contains("\"protocolVersion\":\"2025-06-18\"")
+
+        let ping = agenttrace_core.api.handle_mcp_line("unused.db", "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}")
+        assert ping == "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}"
+
+        let notification = agenttrace_core.api.handle_mcp_line("unused.db", "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+        assert notification == ""
+    }
+}
+
+test "mcp_rejects_malformed_and_unknown_requests" {
+    provide { std.sys.Host } {
+        let bad_json = agenttrace_core.api.handle_mcp_line("unused.db", "not json")
+        assert bad_json.contains("-32700")
+
+        let bad_version = agenttrace_core.api.handle_mcp_line("unused.db", "{\"jsonrpc\":\"1.0\",\"id\":3,\"method\":\"initialize\"}")
+        assert bad_version.contains("-32600")
+
+        let unknown_method = agenttrace_core.api.handle_mcp_line("unused.db", "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/list\"}")
+        assert unknown_method.contains("-32601")
+
+        let unknown_tool = agenttrace_core.api.handle_mcp_line("unused.db", "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_everything\",\"arguments\":{}}}")
+        assert unknown_tool.contains("-32602")
+        assert !unknown_tool.contains("\"result\"")
+        assert !unknown_tool.contains("\"isError\":true")
+    }
+}
+
+test "mcp_tools_query_real_database_without_leaking_secrets" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("agenttrace_mcp")?
+        defer { std.r#test.TempDir.close(move tmp) catch { e => { let _ = dbg(e) } } }
+        let db_path = std.path.join(tmp.path(), "mcp.db")
+        let events: Vec<agenttrace_core.parser.AgentEvent> = [
+            agenttrace_core.parser.parse_event("""
+                {"event_id":"mcp_e1","project_id":"mcp-proj","session_id":"mcp_s1","trace_id":"mcp_t1","span_id":"mcp_sp1","parent_span_id":null,"event_type":"command.executed","timestamp":"2026-12-28T10:00:00Z","attributes":{"command":"curl -H Authorization:Bearer mcp_secret_token http://localhost","operation_status":"error","duration_ms":"120"}}
+                """)?,
+        ]
+        let normalized_events: Vec<agenttrace_core.parser.AgentEvent> = []
+        for ev in events {
+            normalized_events.push(agenttrace_core.normalization.normalize_and_redact(ev)?)
+        }
+        let inserted = agenttrace_core.storage.persist_events(db_path, normalized_events)?
+        assert inserted == 1
+
+        let overview = agenttrace_core.api.handle_mcp_line(db_path, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"get_overview\",\"arguments\":{}}}")
+        assert overview.contains("total_events\\\":1")
+        assert overview.contains("\"id\":7")
+
+        let trace = agenttrace_core.api.handle_mcp_line(db_path, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"get_trace\",\"arguments\":{\"trace_id\":\"mcp_t1\"}}}")
+        assert trace.contains("mcp_t1")
+        assert trace.contains("[REDACTED]")
+        assert !trace.contains("mcp_secret_token")
+
+        let report = agenttrace_core.api.handle_mcp_line(db_path, "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"get_trace_report\",\"arguments\":{\"trace_id\":\"mcp_t1\"}}}")
+        assert report.contains("# AgentTrace debugging report")
+        assert !report.contains("mcp_secret_token")
+
+        let html_report = agenttrace_core.api.handle_mcp_line(db_path, "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"get_trace_report\",\"arguments\":{\"trace_id\":\"mcp_t1\",\"format\":\"html\"}}}")
+        assert html_report.contains("<!doctype html>")
+        assert html_report.contains("mcp_t1")
+        assert html_report.contains("[REDACTED]")
+        assert !html_report.contains("mcp_secret_token")
+        assert !html_report.contains("<script")
+
+        let invalid_report_format = agenttrace_core.api.handle_mcp_line(db_path, "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"get_trace_report\",\"arguments\":{\"trace_id\":\"mcp_t1\",\"format\":\"pdf\"}}}")
+        assert invalid_report_format.contains("-32602")
+        assert invalid_report_format.contains("format must be markdown or html")
+
+        let missing = agenttrace_core.api.handle_mcp_line(db_path, "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"get_trace\",\"arguments\":{\"trace_id\":\"missing\"}}}")
+        assert missing.contains("trace not found")
+        assert missing.contains("\"isError\":true")
+
+        let invalid_args = agenttrace_core.api.handle_mcp_line(db_path, "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"get_trace\",\"arguments\":{}}}")
+        assert invalid_args.contains("trace_id is required")
+
+        let events_call = agenttrace_core.api.handle_mcp_line(db_path, "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"list_events\",\"arguments\":{\"limit\":\"99999\"}}}")
+        assert events_call.contains("mcp_e1")
+        assert !events_call.contains("mcp_secret_token")
+    }
+}

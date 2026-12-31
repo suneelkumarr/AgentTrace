@@ -1,0 +1,521 @@
+namespace agenttrace_core.plugins
+
+const MAX_MANIFEST_BYTES: u64 = 65536
+const MAX_PLUGIN_LINE_BYTES: u64 = 1048576
+const PLUGIN_SCHEMA_VERSION: str = "1.0"
+
+@derive(std.Json)
+pub struct PluginMappings {
+    pub event_id: Option<str>
+    pub project_id: Option<str>
+    pub session_id: Option<str>
+    pub trace_id: Option<str>
+    pub span_id: Option<str>
+    pub parent_span_id: Option<str>
+    pub event_type: Option<str>
+    pub event_type_value: Option<str>
+    pub timestamp: Option<str>
+}
+
+@derive(std.Json)
+pub struct PluginManifest {
+    pub schema_version: Option<str>
+    pub id: str
+    pub name: str
+    pub version: str
+    pub kind: str
+    pub description: Option<str>
+    pub input_format: Option<str>
+    pub mappings: Option<PluginMappings>
+    pub attributes: Option<Map<str, str>>
+    pub constants: Option<Map<str, str>>
+}
+
+@derive(std.Json)
+pub struct PluginDescriptor {
+    pub id: str
+    pub name: str
+    pub version: str
+    pub kind: str
+    pub description: str
+    pub input_format: str
+    pub source: str
+    pub capabilities: Vec<str>
+}
+
+pub struct PluginError {
+    pub line: u64
+    pub reason: str
+}
+
+fn is_digit_byte(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+fn is_lower_byte(b: u8) -> bool {
+    b >= 97 && b <= 122
+}
+
+fn is_alnum_byte(b: u8) -> bool {
+    is_digit_byte(b) || is_lower_byte(b) || (b >= 65 && b <= 90)
+}
+
+fn valid_plugin_id(id: str) -> bool {
+    if id.len() < 3 || id.len() > 64 {
+        return false
+    }
+    if !is_lower_byte(id.byte(0)) && !is_digit_byte(id.byte(0)) {
+        return false
+    }
+    if !is_lower_byte(id.byte(id.len() - 1)) && !is_digit_byte(id.byte(id.len() - 1)) {
+        return false
+    }
+    let i: u64 = 0
+    while i < id.len() {
+        let b = id.byte(i)
+        if !is_lower_byte(b) && !is_digit_byte(b) && b != 45 && b != 95 && b != 46 {
+            return false
+        }
+        i += 1
+    }
+    !id.contains("..")
+}
+
+fn valid_plugin_version(version: str) -> bool {
+    let parts = version.split(".")
+    if parts.len() != 3 {
+        return false
+    }
+    for part in parts {
+        if part.is_empty() || part.len() > 9 {
+            return false
+        }
+        let i: u64 = 0
+        while i < part.len() {
+            if !is_digit_byte(part.byte(i)) {
+                return false
+            }
+            i += 1
+        }
+    }
+    true
+}
+
+fn valid_source_path(path: str) -> bool {
+    if path.is_empty() || path.len() > 128 {
+        return false
+    }
+    let segments = path.split(".")
+    if segments.len() > 8 {
+        return false
+    }
+    for segment in segments {
+        if segment.is_empty() || segment.len() > 64 {
+            return false
+        }
+        let i: u64 = 0
+        while i < segment.len() {
+            let b = segment.byte(i)
+            if !is_alnum_byte(b) && b != 95 && b != 45 {
+                return false
+            }
+            i += 1
+        }
+    }
+    true
+}
+
+fn valid_attribute_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || !is_lower_byte(name.byte(0)) {
+        return false
+    }
+    if name.ends_with(".") || name.contains("..") {
+        return false
+    }
+    let i: u64 = 0
+    while i < name.len() {
+        let b = name.byte(i)
+        if !is_lower_byte(b) && !is_digit_byte(b) && b != 95 && b != 46 {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn is_sensitive_name(name: str) -> bool {
+    let lower = name.lower()
+    if lower == "token_count" || lower == "input_tokens" || lower == "output_tokens" || lower == "total_tokens" {
+        return false
+    }
+    if lower.contains("prompt") || lower.contains("completion") || lower.contains("reasoning") || lower.contains("thinking") || lower.contains("tool_output") || lower.contains("stdout") || lower.contains("stderr") || lower.contains("api_key") || lower.contains("private_key") {
+        return true
+    }
+    let normalized = lower.replace("-", "_").replace(".", "_")
+    for part in normalized.split("_") {
+        if part == "token" || part == "secret" || part == "password" || part == "passwd" || part == "auth" || part == "authorization" || part == "cookie" || part == "credential" || part == "credentials" || part == "env" {
+            return true
+        }
+    }
+    false
+}
+
+fn is_sensitive_source_path(path: str) -> bool {
+    for segment in path.split(".") {
+        if is_sensitive_name(segment) {
+            return true
+        }
+    }
+    false
+}
+
+fn validate_source_path(path: str, label: str) -> () fails { PluginError } {
+    if !valid_source_path(path) {
+        fail PluginError { line: 0, reason: "invalid source path for ${label}: ${path}" }
+    }
+    if is_sensitive_source_path(path) {
+        fail PluginError { line: 0, reason: "sensitive source field is not allowed for ${label}: ${path}" }
+    }
+}
+
+fn require_mapping(value: Option<str>, label: str) -> str fails { PluginError } {
+    if value is .Some(path) {
+        validate_source_path(path, label)?
+        path.clone()
+    } else {
+        fail PluginError { line: 0, reason: "missing required mapping: ${label}" }
+    }
+}
+
+fn validate_attribute_target(name: str) -> () fails { PluginError } {
+    if !valid_attribute_name(name) {
+        fail PluginError { line: 0, reason: "invalid attribute name: ${name}" }
+    }
+    if name == "source" || name == "source_format" {
+        fail PluginError { line: 0, reason: "attribute name is reserved: ${name}" }
+    }
+    if is_sensitive_name(name) {
+        fail PluginError { line: 0, reason: "sensitive attribute name is not allowed: ${name}" }
+    }
+}
+
+pub fn validate_manifest(manifest: PluginManifest) -> () fails { PluginError } {
+    if manifest.schema_version is .Some(schema_version) {
+        if schema_version != PLUGIN_SCHEMA_VERSION {
+            fail PluginError { line: 0, reason: "unsupported plugin schema_version: ${schema_version}" }
+        }
+    } else {
+        fail PluginError { line: 0, reason: "missing plugin schema_version" }
+    }
+    if !valid_plugin_id(manifest.id) {
+        fail PluginError { line: 0, reason: "invalid plugin id: ${manifest.id}" }
+    }
+    if manifest.name.trim().is_empty() || manifest.name.len() > 100 {
+        fail PluginError { line: 0, reason: "plugin name must be 1-100 characters" }
+    }
+    if !valid_plugin_version(manifest.version) {
+        fail PluginError { line: 0, reason: "plugin version must use numeric major.minor.patch form" }
+    }
+    if manifest.kind != "importer" {
+        fail PluginError { line: 0, reason: "unsupported plugin kind: ${manifest.kind}" }
+    }
+    if manifest.description is .Some(description) {
+        if description.len() > 500 {
+            fail PluginError { line: 0, reason: "plugin description must be at most 500 characters" }
+        }
+    }
+    if manifest.input_format is .Some(input_format) {
+        if input_format != "jsonl" {
+            fail PluginError { line: 0, reason: "unsupported plugin input_format: ${input_format}" }
+        }
+    }
+
+    let mappings = if manifest.mappings is .Some(value) {
+        value
+    } else {
+        fail PluginError { line: 0, reason: "missing plugin mappings" }
+    }
+    let _ = require_mapping(mappings.event_id, "event_id")?
+    let _ = require_mapping(mappings.project_id, "project_id")?
+    let _ = require_mapping(mappings.session_id, "session_id")?
+    let _ = require_mapping(mappings.trace_id, "trace_id")?
+    let _ = require_mapping(mappings.span_id, "span_id")?
+    let _ = require_mapping(mappings.timestamp, "timestamp")?
+    if mappings.parent_span_id is .Some(path) {
+        validate_source_path(path, "parent_span_id")?
+    }
+    if mappings.event_type is .Some(path) {
+        validate_source_path(path, "event_type")?
+        if mappings.event_type_value is .Some(_) {
+            fail PluginError { line: 0, reason: "event_type and event_type_value are mutually exclusive" }
+        }
+    } else if mappings.event_type_value is .Some(value) {
+        if value.trim().is_empty() || value.len() > 64 {
+            fail PluginError { line: 0, reason: "event_type_value must be 1-64 characters" }
+        }
+    } else {
+        fail PluginError { line: 0, reason: "missing required mapping: event_type or event_type_value" }
+    }
+
+    let attributes = if manifest.attributes is .Some(value) { value } else { Map.new() }
+    let constants = if manifest.constants is .Some(value) { value } else { Map.new() }
+    if attributes.len() > 64 || constants.len() > 64 {
+        fail PluginError { line: 0, reason: "plugin attributes and constants are limited to 64 entries each" }
+    }
+    for target in attributes.keys() {
+        validate_attribute_target(target)?
+        let path = attributes.get_cloned(target.clone()) ?? ""
+        validate_source_path(path, target)?
+        if constants.get_view(target.clone()) is .Some(_) {
+            fail PluginError { line: 0, reason: "attribute is defined in both attributes and constants: ${target}" }
+        }
+    }
+    for target in constants.keys() {
+        validate_attribute_target(target)?
+        let value = constants.get_cloned(target.clone()) ?? ""
+        let lower = value.lower()
+        if value.len() > 512 || lower.contains("bearer ") || lower.starts_with("sk-") || lower.starts_with("ghp_") || lower.starts_with("gho_") || lower.starts_with("akia") {
+            fail PluginError { line: 0, reason: "invalid or secret-like constant value for attribute: ${target}" }
+        }
+    }
+}
+
+pub fn parse_manifest(raw: str) -> PluginManifest fails { PluginError } {
+    if raw.len() > MAX_MANIFEST_BYTES {
+        fail PluginError { line: 0, reason: "plugin manifest exceeds 65536 bytes" }
+    }
+    let manifest = std.json.decode<PluginManifest>(raw) catch {
+        std.json.Bad { .. } => fail PluginError { line: 0, reason: "malformed plugin manifest JSON" }
+    }
+    validate_manifest(manifest)?
+    manifest
+}
+
+pub fn manifest_descriptor(manifest: PluginManifest) -> PluginDescriptor {
+    PluginDescriptor {
+        id: manifest.id.clone(),
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        kind: manifest.kind.clone(),
+        description: manifest.description.clone() ?? "",
+        input_format: manifest.input_format.clone() ?? "jsonl",
+        source: "external",
+        capabilities: ["import"],
+    }
+}
+
+pub fn built_in_plugins() -> Vec<PluginDescriptor> {
+    [
+        PluginDescriptor {
+            id: "canonical",
+            name: "Canonical JSONL",
+            version: "0.2.0",
+            kind: "importer",
+            description: "Imports AgentTrace canonical v1 JSONL events.",
+            input_format: "jsonl",
+            source: "built-in",
+            capabilities: ["import"],
+        },
+        PluginDescriptor {
+            id: "claude-code",
+            name: "Claude Code",
+            version: "0.2.0",
+            kind: "importer",
+            description: "Imports Claude Code session transcripts without prompts, reasoning, assistant text, or tool outputs.",
+            input_format: "jsonl",
+            source: "built-in",
+            capabilities: ["import"],
+        },
+        PluginDescriptor {
+            id: "codex",
+            name: "Codex",
+            version: "0.2.0",
+            kind: "importer",
+            description: "Imports Codex rollout sessions without prompts, reasoning, messages, patch contents, or tool outputs.",
+            input_format: "jsonl",
+            source: "built-in",
+            capabilities: ["import"],
+        },
+        PluginDescriptor {
+            id: "opencode",
+            name: "OpenCode",
+            version: "0.2.0",
+            kind: "importer",
+            description: "Imports OpenCode session exports without prompts, reasoning, assistant text, snapshots, or tool outputs.",
+            input_format: "jsonl",
+            source: "built-in",
+            capabilities: ["import"],
+        },
+    ]
+}
+
+fn value_at_path(root: std.json.Value, path: str) -> Option<std.json.Value> {
+    let current = root.clone()
+    for segment in path.split(".") {
+        if !current.is_object() {
+            return .None
+        }
+        let next = try {
+            Option<std.json.Value>.Some(current.get(segment)?)
+        } catch {
+            std.NotFound { .. } => Option<std.json.Value>.None
+        }
+        if next is .Some(value) {
+            current = value
+        } else {
+            return .None
+        }
+    }
+    .Some(current)
+}
+
+fn scalar_string(value: std.json.Value) -> Option<str> {
+    if value.as_str() is .Some(text) {
+        return .Some(text)
+    }
+    if value.is_number() || value.is_bool() {
+        return .Some(std.json.encode(value))
+    }
+    .None
+}
+
+fn required_scalar(root: std.json.Value, path: str, line: u64, label: str) -> str fails { PluginError } {
+    if value_at_path(root, path) is .Some(value) {
+        if value.is_null() {
+            fail PluginError { line: line, reason: "missing required field for ${label}: ${path}" }
+        }
+        if scalar_string(value) is .Some(text) {
+            if text.trim().is_empty() {
+                fail PluginError { line: line, reason: "empty required field for ${label}: ${path}" }
+            }
+            return text
+        }
+        fail PluginError { line: line, reason: "field for ${label} must be a string, number, or boolean: ${path}" }
+    }
+    fail PluginError { line: line, reason: "missing required field for ${label}: ${path}" }
+}
+
+fn optional_scalar(root: std.json.Value, path: str, line: u64, label: str) -> Option<str> fails { PluginError } {
+    if value_at_path(root, path) is .Some(value) {
+        if value.is_null() {
+            return .None
+        }
+        if scalar_string(value) is .Some(text) {
+            if text.trim().is_empty() {
+                return .None
+            }
+            return .Some(text)
+        }
+        fail PluginError { line: line, reason: "field for ${label} must be a string, number, or boolean: ${path}" }
+    }
+    .None
+}
+
+// Imports JSONL through a validated declarative manifest. Plugin output is
+// never trusted directly: IDs are scoped to the plugin and project, then the
+// canonical validator/redactor runs before events can be persisted.
+pub fn import_jsonl(manifest: PluginManifest, raw: str, max_lines: u64) -> Vec<agenttrace_core.parser.AgentEvent> fails { PluginError } {
+    validate_manifest(manifest)?
+    let plugin_id = manifest.id.clone()
+    let plugin_version = manifest.version.clone()
+    let mappings = if manifest.mappings is .Some(value) {
+        value
+    } else {
+        fail PluginError { line: 0, reason: "missing plugin mappings" }
+    }
+    let event_id_path = require_mapping(mappings.event_id, "event_id")?
+    let project_id_path = require_mapping(mappings.project_id, "project_id")?
+    let session_id_path = require_mapping(mappings.session_id, "session_id")?
+    let trace_id_path = require_mapping(mappings.trace_id, "trace_id")?
+    let span_id_path = require_mapping(mappings.span_id, "span_id")?
+    let timestamp_path = require_mapping(mappings.timestamp, "timestamp")?
+    let parent_span_id_path = mappings.parent_span_id
+    let event_type_path = mappings.event_type
+    let event_type_value = mappings.event_type_value
+    let attributes = if manifest.attributes is .Some(value) { value } else { Map.new() }
+    let constants = if manifest.constants is .Some(value) { value } else { Map.new() }
+
+    let out: Vec<agenttrace_core.parser.AgentEvent> = []
+    let line_no: u64 = 0
+    for line in raw.lines() {
+        line_no += 1
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        if out.len() >= max_lines {
+            fail PluginError { line: line_no, reason: "exceeded max_lines limit" }
+        }
+        if line.len() > MAX_PLUGIN_LINE_BYTES {
+            fail PluginError { line: line_no, reason: "plugin input line exceeds 1048576 bytes" }
+        }
+        let root = std.json.decode<std.json.Value>(trimmed) catch {
+            std.json.Bad { .. } => fail PluginError { line: line_no, reason: "malformed JSON record" }
+        }
+        if !root.is_object() {
+            fail PluginError { line: line_no, reason: "plugin input record must be a JSON object" }
+        }
+
+        let raw_event_id = required_scalar(root, event_id_path, line_no, "event_id")?
+        let project_id = required_scalar(root, project_id_path, line_no, "project_id")?
+        let raw_session_id = required_scalar(root, session_id_path, line_no, "session_id")?
+        let raw_trace_id = required_scalar(root, trace_id_path, line_no, "trace_id")?
+        let raw_span_id = required_scalar(root, span_id_path, line_no, "span_id")?
+        let timestamp = required_scalar(root, timestamp_path, line_no, "timestamp")?
+        let raw_parent_span_id: Option<str> = if parent_span_id_path is .Some(path) {
+            optional_scalar(root, path, line_no, "parent_span_id")?
+        } else {
+            .None
+        }
+        let event_type = if event_type_path is .Some(path) {
+            required_scalar(root, path, line_no, "event_type")?
+        } else {
+            event_type_value.clone() ?? "unknown"
+        }
+
+        let attrs: Map<str, str> = Map.new()
+        for target in constants.keys() {
+            let value = constants.get_cloned(target.clone()) ?? ""
+            attrs.insert(target.clone(), value)
+        }
+        for target in attributes.keys() {
+            let path = attributes.get_cloned(target.clone()) ?? ""
+            if value_at_path(root, path) is .Some(value) {
+                if !value.is_null() {
+                    if scalar_string(value) is .Some(text) {
+                        attrs.insert(target.clone(), text)
+                    } else {
+                        fail PluginError { line: line_no, reason: "attribute ${target} must map to a string, number, or boolean" }
+                    }
+                }
+            }
+        }
+        attrs.insert("source", plugin_id.clone())
+        attrs.insert("source_format", "plugin:${plugin_id}@${plugin_version}")
+
+        let parent_span_id: Option<str> = if raw_parent_span_id is .Some(raw_parent) {
+            .Some("${plugin_id}:${project_id}:${raw_session_id}:${raw_parent}")
+        } else {
+            .None
+        }
+        let event = agenttrace_core.parser.AgentEvent {
+            schema_version: .Some("1.0"),
+            event_id: "${plugin_id}:${project_id}:${raw_session_id}:${raw_event_id}",
+            project_id: project_id.clone(),
+            session_id: "${plugin_id}:${project_id}:${raw_session_id}",
+            trace_id: "${plugin_id}:${project_id}:${raw_trace_id}",
+            span_id: "${plugin_id}:${project_id}:${raw_session_id}:${raw_span_id}",
+            parent_span_id: parent_span_id,
+            event_type: event_type,
+            timestamp: timestamp,
+            attributes: .Some(move attrs),
+        }
+        let normalized = agenttrace_core.normalization.normalize_and_redact(event) catch {
+            agenttrace_core.normalization.ValidationError { field, reason } => {
+                fail PluginError { line: line_no, reason: "${field}: ${reason}" }
+            }
+        }
+        out.push(move normalized)
+    }
+    out
+}

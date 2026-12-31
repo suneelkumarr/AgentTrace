@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0",
+  "id": "generic-agent",
+  "name": "Generic Agent",
+  "version": "1.0.0",
+  "kind": "importer",
+  "description": "Imports generic agent JSONL records.",
+  "input_format": "jsonl",
+  "mappings": {
+    "event_id": "id",
+    "project_id": "project",
+    "session_id": "session",
+    "trace_id": "trace",
+    "span_id": "span",
+    "parent_span_id": "parent",
+    "event_type": "kind",
+    "timestamp": "ts"
+  },
+  "attributes": {
+    "tool_name": "meta.tool",
+    "duration_ms": "meta.duration",
+    "command": "command"
+  },
+  "constants": {
+    "operation_status": "success"
+  }
+}

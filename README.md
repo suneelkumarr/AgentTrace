@@ -149,9 +149,36 @@ Sequential HTTP JSONL ingestion of 100,000 events in 1,000-event batches measure
 
 See [Integrations Guide](docs/integrations/README.md).
 
+## Declarative Importer Plugins
+
+Simple JSONL agent formats can be imported without modifying AgentTrace by supplying a versioned declarative manifest. Plugins contain field mappings only — no executable code — and cannot grant themselves network or filesystem access.
+
+```bash
+agenttrace-core plugins list
+agenttrace-core plugins validate examples/plugins/generic-agent.plugin.json
+agenttrace-core import examples/plugins/generic-agent.jsonl --plugin examples/plugins/generic-agent.plugin.json --db agenttrace.db
+```
+
+Manifests use `schema_version: "1.0"`, `kind: "importer"`, and `input_format: "jsonl"`. Mappings select scalar fields for the canonical event, session, trace, span, event type, and timestamp; optional attribute mappings and constants may add operational metadata. Sensitive source fields and attribute names are rejected, IDs are scoped by plugin and project, and every transformed event passes through canonical validation and secret redaction before persistence. External manifests are accepted only from an explicitly supplied local CLI path, not over HTTP or MCP. See the [generic-agent example](examples/plugins/README.md) and [ADR-003](docs/architecture/decisions/ADR-003-declarative-plugin-architecture.md).
+
 ## Debugging Reports
 
-Export a privacy-preserving markdown report for any stored trace with `agenttrace-core report <trace_id> --db agenttrace.db` or `GET /v1/export/{id}/report`. Reports render stored, redacted operational metadata only — prompts, reasoning, assistant text, tool outputs, and unrecognized attributes are excluded; missing durations are reported as `unavailable` rather than zero, and event/span tables are bounded.
+Export a privacy-preserving debugging report for any stored trace with `agenttrace-core report <trace_id> --db agenttrace.db` or `GET /v1/export/{id}/report`. Markdown is the default; use `--format html` in the CLI or `?format=html` over HTTP for a standalone HTML report. Reports render stored, redacted operational metadata only — prompts, reasoning, assistant text, tool outputs, and unrecognized attributes are excluded; missing durations are reported as `unavailable` rather than zero, and event/span tables are bounded. HTML reports escape stored values and contain no scripts or external assets.
+
+## MCP Server
+
+Query stored traces from an MCP client over local stdio with `agenttrace-core mcp --db agenttrace.db`. The server is read-only and local-first: it exposes `get_trace`, `list_traces`, `list_sessions`, `list_events`, `analyze_session`, `get_trace_report`, and `get_overview`, with bounded pagination and results over stored, redacted data only. The `get_trace_report` tool accepts `format: "markdown"` (the default) or `format: "html"`. It opens no network listener.
+
+```json
+{
+  "mcpServers": {
+    "agenttrace": {
+      "command": "agenttrace-core",
+      "args": ["mcp", "--db", "agenttrace.db"]
+    }
+  }
+}
+```
 
 ---
 

@@ -105,3 +105,58 @@ test "markdown_report_bounds_event_count_and_escapes_newlines" {
     assert report.contains("line1 line2\\|pipe")
     assert !report.contains("line1\nline2")
 }
+
+test "html_report_escapes_stored_values_and_excludes_sensitive_payloads" {
+    let detail = sample_report_detail()
+    detail.trace.id = "trace-<script>alert(1)</script>"
+    detail.events[0].attributes_json = "{\"operation_status\":\"error\",\"command\":\"<img src=x onerror=alert(1)> & \\\"quoted\\\"\",\"duration_ms\":\"200\"}"
+    let report = agenttrace_core.analytics.render_trace_html(move detail)
+    assert report.contains("<!doctype html>")
+    assert report.contains("Content-Security-Policy")
+    assert report.contains("trace-&lt;script&gt;alert(1)&lt;/script&gt;")
+    assert report.contains("&lt;img src=x onerror=alert(1)&gt; &amp; &quot;quoted&quot;")
+    assert !report.contains("<script")
+    assert !report.contains("<img")
+    assert !report.contains("private prompt")
+    assert !report.contains("private reasoning")
+    assert !report.contains("http://")
+    assert !report.contains("https://")
+    assert report.contains("excluded sensitive content")
+    assert report.contains("status-error")
+    assert report.contains("200 ms")
+}
+
+test "html_report_is_deterministic_and_reports_unavailable_duration" {
+    let left_detail = sample_report_detail()
+    left_detail.events[1].attributes_json = "not-json"
+    let left = agenttrace_core.analytics.render_trace_html(move left_detail)
+    let right_detail = sample_report_detail()
+    right_detail.events[1].attributes_json = "not-json"
+    let right = agenttrace_core.analytics.render_trace_html(move right_detail)
+    assert left == right
+    assert left.contains("<td>unavailable</td>")
+    assert left.contains("Duration coverage: 1 of 2 shown events")
+}
+
+test "html_report_bounds_event_count" {
+    let detail = sample_report_detail()
+    let i: u64 = 0
+    while i < 505 {
+        detail.events.push(agenttrace_core.query.EventRecord {
+            id: "bulk-html-${i}",
+            schema_version: "1.0",
+            project_id: "proj",
+            session_id: "sess-1",
+            trace_id: "trace-1",
+            span_id: "sp-1",
+            parent_span_id: .None,
+            event_type: "command.executed",
+            timestamp: "2026-12-28T10:01:00Z",
+            ingested_at: "2026-12-28T10:01:01Z",
+            attributes_json: "{\"command\":\"blood test\",\"operation_status\":\"unknown\"}",
+        })
+        i += 1
+    }
+    let report = agenttrace_core.analytics.render_trace_html(move detail)
+    assert report.contains("Truncated: showing 500 of 507 events")
+}

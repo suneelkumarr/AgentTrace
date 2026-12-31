@@ -4,8 +4,8 @@ const MAX_REPORT_EVENTS: u64 = 500
 const MAX_REPORT_SPANS: u64 = 200
 const MAX_REPORT_VALUE: u64 = 120
 
-fn clean_cell(value: str) -> str {
-    let flat = value.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+fn clean_value(value: str) -> str {
+    let flat = value.replace("\r", " ").replace("\n", " ")
     let trimmed = flat.trim()
     if trimmed.len() <= MAX_REPORT_VALUE {
         trimmed
@@ -14,11 +14,27 @@ fn clean_cell(value: str) -> str {
     }
 }
 
-fn opt_cell(value: Option<str>) -> str {
-    if value is .Some(v) {
-        clean_cell(v)
-    } else {
-        "unavailable"
+fn clean_cell(value: str) -> str {
+    clean_value(value).replace("|", "\\|")
+}
+
+fn escape_html(value: str) -> str {
+    value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+fn html_cell(value: str) -> str {
+    escape_html(clean_value(value))
+}
+
+fn html_status_class(status: str) -> str {
+    match status {
+        "error" => "status-error"
+        "success" => "status-success"
+        "ok" => "status-success"
+        "completed" => "status-success"
+        "running" => "status-running"
+        "cancelled" => "status-cancelled"
+        _ => "status-unknown"
     }
 }
 
@@ -141,10 +157,56 @@ fn report_percentile(move values: Vec<u64>, percent: u64) -> Option<u64> {
     .Some(sorted[idx])
 }
 
-// Builds a deterministic, privacy-preserving markdown debugging report for a trace.
-// Only stored, redacted operational metadata is rendered; prompts, reasoning, assistant
-// text, tool outputs, and unrecognized attributes are never included.
-pub fn render_trace_markdown(move detail: agenttrace_core.query.TraceDetail) -> str {
+struct ReportEventRow {
+    number: u64
+    timestamp: str
+    event_type: str
+    label: str
+    status: str
+    duration_ms: Option<u64>
+}
+
+struct ReportSpanRow {
+    id: str
+    name: str
+    status: str
+    started_at: str
+}
+
+struct ReportAttributeRow {
+    name: str
+    classification: str
+}
+
+struct ReportModel {
+    trace_id: str
+    session_id: str
+    status: str
+    started_at: str
+    total_events: u64
+    shown_events: u64
+    total_spans: u64
+    shown_spans: u64
+    errors: u64
+    unknown_outcomes: u64
+    known_outcomes: u64
+    commands: u64
+    file_changes: u64
+    input_tokens: u64
+    output_tokens: u64
+    duration_count: u64
+    duration_avg_ms: Option<u64>
+    duration_p95_ms: Option<u64>
+    duration_max_ms: Option<u64>
+    events: Vec<ReportEventRow>
+    spans: Vec<ReportSpanRow>
+    attributes: Vec<ReportAttributeRow>
+}
+
+// Builds the single privacy-preserving report model shared by every renderer.
+// Only stored, redacted operational metadata is selected; prompts, reasoning,
+// assistant text, tool outputs, and unrecognized attribute values never enter it.
+fn build_report_model(move detail: agenttrace_core.query.TraceDetail) -> ReportModel {
     let events = sorted_events(move detail.events)
     let total_events = events.len()
     let shown_events = if total_events > MAX_REPORT_EVENTS { MAX_REPORT_EVENTS } else { total_events }
@@ -159,7 +221,7 @@ pub fn render_trace_markdown(move detail: agenttrace_core.query.TraceDetail) -> 
     let input_tokens: u64 = 0
     let output_tokens: u64 = 0
     let durations: Vec<u64> = Vec.new()
-    let event_lines: Vec<str> = Vec.new()
+    let event_rows: Vec<ReportEventRow> = Vec.new()
 
     let i: u64 = 0
     while i < shown_events {
@@ -188,28 +250,111 @@ pub fn render_trace_markdown(move detail: agenttrace_core.query.TraceDetail) -> 
         if attr_value(attrs, ["output_tokens", "llm.output_tokens"]) is .Some(raw) {
             output_tokens += std.text.parse_u64(raw) ?? 0
         }
-        if attr_duration(attrs) is .Some(ms) {
+        let duration_ms = attr_duration(attrs)
+        if duration_ms is .Some(ms) {
             durations.push(ms)
         }
-
         let label = if attr_value(attrs, ["command", "tool.command"]) is .Some(cmd) {
-            clean_cell(cmd)
+            cmd
         } else if attr_value(attrs, ["file_path", "path"]) is .Some(path) {
-            clean_cell(path)
+            path
         } else if attr_value(attrs, ["model", "llm.model"]) is .Some(model) {
-            "LLM · ${clean_cell(model)}"
+            "LLM · ${model}"
         } else {
-            clean_cell(event.event_type)
+            event.event_type.clone()
         }
-        let duration_cell = if attr_duration(attrs) is .Some(ms) {
-            "${ms} ms"
-        } else {
-            "unavailable"
-        }
-        event_lines.push("| ${i + 1} | ${clean_cell(event.timestamp)} | ${clean_cell(event.event_type)} | ${label} | ${status} | ${duration_cell} |")
+        event_rows.push(ReportEventRow {
+            number: i + 1,
+            timestamp: event.timestamp.clone(),
+            event_type: event.event_type.clone(),
+            label: label,
+            status: status,
+            duration_ms: duration_ms,
+        })
         i += 1
     }
 
+    let span_rows: Vec<ReportSpanRow> = Vec.new()
+    let s: u64 = 0
+    while s < shown_spans {
+        span_rows.push(ReportSpanRow {
+            id: detail.spans[s].id.clone(),
+            name: detail.spans[s].name.clone(),
+            status: detail.spans[s].status.clone(),
+            started_at: detail.spans[s].started_at.clone(),
+        })
+        s += 1
+    }
+
+    let attribute_rows: Vec<ReportAttributeRow> = Vec.new()
+    let seen: Vec<str> = Vec.new()
+    let e: u64 = 0
+    while e < shown_events {
+        let attrs = std.json.decode<Map<str, str>>(events[e].attributes_json) catch {
+            std.json.Bad { .. } => Map.new()
+        }
+        for key in attrs.keys() {
+            let present = false
+            for existing in seen {
+                if existing == key {
+                    present = true
+                }
+            }
+            if !present {
+                seen.push(key.clone())
+                attribute_rows.push(ReportAttributeRow {
+                    name: key.clone(),
+                    classification: risk_label(key),
+                })
+            }
+        }
+        e += 1
+    }
+
+    let duration_count = durations.len()
+    let duration_avg_ms: Option<u64> = .None
+    let duration_p95_ms: Option<u64> = .None
+    let duration_max_ms: Option<u64> = .None
+    if durations.len() > 0 {
+        let sorted = sorted_u64(move durations)
+        let total: u64 = 0
+        for value in sorted {
+            total += value
+        }
+        duration_avg_ms = .Some((total + sorted.len() / 2) / sorted.len())
+        duration_p95_ms = report_percentile(sorted.clone(), 95)
+        duration_max_ms = .Some(sorted[sorted.len() - 1])
+    }
+
+    ReportModel {
+        trace_id: detail.trace.id.clone(),
+        session_id: detail.trace.session_id.clone(),
+        status: detail.trace.status.clone(),
+        started_at: detail.trace.started_at.clone(),
+        total_events: total_events,
+        shown_events: shown_events,
+        total_spans: total_spans,
+        shown_spans: shown_spans,
+        errors: errors,
+        unknown_outcomes: unknown_outcomes,
+        known_outcomes: known_outcomes,
+        commands: commands,
+        file_changes: file_changes,
+        input_tokens: input_tokens,
+        output_tokens: output_tokens,
+        duration_count: duration_count,
+        duration_avg_ms: duration_avg_ms,
+        duration_p95_ms: duration_p95_ms,
+        duration_max_ms: duration_max_ms,
+        events: event_rows,
+        spans: span_rows,
+        attributes: attribute_rows,
+    }
+}
+
+// Builds a deterministic, privacy-preserving markdown debugging report for a trace.
+pub fn render_trace_markdown(move detail: agenttrace_core.query.TraceDetail) -> str {
+    let model = build_report_model(move detail)
     let lines: Vec<str> = Vec.new()
     lines.push("# AgentTrace debugging report")
     lines.push("")
@@ -217,29 +362,23 @@ pub fn render_trace_markdown(move detail: agenttrace_core.query.TraceDetail) -> 
     lines.push("")
     lines.push("| Field | Value |")
     lines.push("| --- | --- |")
-    lines.push("| Trace ID | ${clean_cell(detail.trace.id)} |")
-    lines.push("| Session ID | ${clean_cell(detail.trace.session_id)} |")
-    lines.push("| Status | ${clean_cell(detail.trace.status)} |")
-    lines.push("| Started (UTC) | ${clean_cell(detail.trace.started_at)} |")
-    lines.push("| Spans | ${total_spans} |")
-    lines.push("| Stored events | ${total_events} |")
+    lines.push("| Trace ID | ${clean_cell(model.trace_id)} |")
+    lines.push("| Session ID | ${clean_cell(model.session_id)} |")
+    lines.push("| Status | ${clean_cell(model.status)} |")
+    lines.push("| Started (UTC) | ${clean_cell(model.started_at)} |")
+    lines.push("| Spans | ${model.total_spans} |")
+    lines.push("| Stored events | ${model.total_events} |")
     lines.push("")
     lines.push("## Observed summary")
     lines.push("")
-    lines.push("- Error events: ${errors}")
-    lines.push("- Command events: ${commands}")
-    lines.push("- File change events: ${file_changes}")
-    lines.push("- Successful/completed outcomes: ${known_outcomes}")
-    lines.push("- Unknown outcomes: ${unknown_outcomes}")
-    lines.push("- Input tokens: ${input_tokens}; output tokens: ${output_tokens}")
-    if durations.len() > 0 {
-        let sorted = sorted_u64(move durations)
-        let total: u64 = 0
-        for value in sorted {
-            total += value
-        }
-        let avg = (total + sorted.len() / 2) / sorted.len()
-        lines.push("- Duration coverage: ${sorted.len()} of ${shown_events} shown events (avg ${avg} ms, p95 ${opt_u64_cell(report_percentile(sorted.clone(), 95))} ms, max ${sorted[sorted.len() - 1]} ms)")
+    lines.push("- Error events: ${model.errors}")
+    lines.push("- Command events: ${model.commands}")
+    lines.push("- File change events: ${model.file_changes}")
+    lines.push("- Successful/completed outcomes: ${model.known_outcomes}")
+    lines.push("- Unknown outcomes: ${model.unknown_outcomes}")
+    lines.push("- Input tokens: ${model.input_tokens}; output tokens: ${model.output_tokens}")
+    if model.duration_count > 0 {
+        lines.push("- Duration coverage: ${model.duration_count} of ${model.shown_events} shown events (avg ${opt_u64_cell(model.duration_avg_ms)} ms, p95 ${opt_u64_cell(model.duration_p95_ms)} ms, max ${opt_u64_cell(model.duration_max_ms)} ms)")
     } else {
         lines.push("- Duration coverage: unavailable (no stored duration attributes)")
     }
@@ -256,52 +395,227 @@ pub fn render_trace_markdown(move detail: agenttrace_core.query.TraceDetail) -> 
     lines.push("| Span ID | Name | Status | Started (UTC) |")
     lines.push("| --- | --- | --- | --- |")
     let s: u64 = 0
-    while s < shown_spans {
-        let span = detail.spans[s]
-        lines.push("| ${clean_cell(span.id)} | ${clean_cell(span.name)} | ${clean_cell(span.status)} | ${clean_cell(span.started_at)} |")
+    while s < model.spans.len() {
+        lines.push("| ${clean_cell(model.spans[s].id)} | ${clean_cell(model.spans[s].name)} | ${clean_cell(model.spans[s].status)} | ${clean_cell(model.spans[s].started_at)} |")
         s += 1
     }
-    if total_spans > shown_spans {
+    if model.total_spans > model.shown_spans {
         lines.push("")
-        lines.push("_Truncated: showing ${shown_spans} of ${total_spans} spans._")
+        lines.push("_Truncated: showing ${model.shown_spans} of ${model.total_spans} spans._")
     }
     lines.push("")
     lines.push("## Chronological events")
     lines.push("")
     lines.push("| # | Timestamp (UTC) | Event type | Operational label | Status | Duration |")
     lines.push("| --- | --- | --- | --- | --- | --- |")
-    for line in event_lines {
-        lines.push(line.clone())
+    let i: u64 = 0
+    while i < model.events.len() {
+        let duration_cell = if model.events[i].duration_ms is .Some(ms) {
+            "${ms} ms"
+        } else {
+            "unavailable"
+        }
+        lines.push("| ${model.events[i].number} | ${clean_cell(model.events[i].timestamp)} | ${clean_cell(model.events[i].event_type)} | ${clean_cell(model.events[i].label)} | ${clean_cell(model.events[i].status)} | ${duration_cell} |")
+        i += 1
     }
-    if total_events > shown_events {
+    if model.total_events > model.shown_events {
         lines.push("")
-        lines.push("_Truncated: showing ${shown_events} of ${total_events} events; summary counts reflect the shown events only._")
+        lines.push("_Truncated: showing ${model.shown_events} of ${model.total_events} events; summary counts reflect the shown events only._")
     }
     lines.push("")
     lines.push("## Attribute exposure")
     lines.push("")
     lines.push("| Attribute | Classification |")
     lines.push("| --- | --- |")
-    let seen: Vec<str> = Vec.new()
-    let e: u64 = 0
-    while e < shown_events {
-        let attrs = std.json.decode<Map<str, str>>(events[e].attributes_json) catch {
-            std.json.Bad { .. } => Map.new()
-        }
-        for key in attrs.keys() {
-            let present = false
-            for existing in seen {
-                if existing == key {
-                    present = true
-                }
-            }
-            if !present {
-                seen.push(key.clone())
-                lines.push("| ${clean_cell(key)} | ${risk_label(key)} |")
-            }
-        }
-        e += 1
+    let a: u64 = 0
+    while a < model.attributes.len() {
+        lines.push("| ${clean_cell(model.attributes[a].name)} | ${clean_cell(model.attributes[a].classification)} |")
+        a += 1
     }
     lines.push("")
     std.text.join(lines, "\n")
+}
+
+// Builds a deterministic, standalone HTML debugging report for a trace. The
+// document contains no scripts or external assets, and every stored value is
+// HTML-escaped before interpolation.
+pub fn render_trace_html(move detail: agenttrace_core.query.TraceDetail) -> str {
+    let model = build_report_model(move detail)
+
+    let span_rows: Vec<str> = Vec.new()
+    let s: u64 = 0
+    while s < model.spans.len() {
+        span_rows.push("<tr><th scope=\"row\">${html_cell(model.spans[s].id)}</th><td>${html_cell(model.spans[s].name)}</td><td><span class=\"status ${html_status_class(model.spans[s].status)}\">${html_cell(model.spans[s].status)}</span></td><td>${html_cell(model.spans[s].started_at)}</td></tr>")
+        s += 1
+    }
+    if span_rows.len() == 0 {
+        span_rows.push("<tr><td colspan=\"4\">No spans stored.</td></tr>")
+    }
+
+    let event_rows: Vec<str> = Vec.new()
+    let i: u64 = 0
+    while i < model.events.len() {
+        let duration_cell = if model.events[i].duration_ms is .Some(ms) {
+            "${ms} ms"
+        } else {
+            "unavailable"
+        }
+        event_rows.push("<tr><th scope=\"row\">${model.events[i].number}</th><td>${html_cell(model.events[i].timestamp)}</td><td>${html_cell(model.events[i].event_type)}</td><td>${html_cell(model.events[i].label)}</td><td><span class=\"status ${html_status_class(model.events[i].status)}\">${html_cell(model.events[i].status)}</span></td><td>${duration_cell}</td></tr>")
+        i += 1
+    }
+    if event_rows.len() == 0 {
+        event_rows.push("<tr><td colspan=\"6\">No events stored.</td></tr>")
+    }
+
+    let attribute_rows: Vec<str> = Vec.new()
+    let a: u64 = 0
+    while a < model.attributes.len() {
+        attribute_rows.push("<tr><th scope=\"row\">${html_cell(model.attributes[a].name)}</th><td>${html_cell(model.attributes[a].classification)}</td></tr>")
+        a += 1
+    }
+    if attribute_rows.len() == 0 {
+        attribute_rows.push("<tr><td colspan=\"2\">No attributes stored.</td></tr>")
+    }
+
+    let duration_summary = if model.duration_count > 0 {
+        "Duration coverage: ${model.duration_count} of ${model.shown_events} shown events (avg ${opt_u64_cell(model.duration_avg_ms)} ms, p95 ${opt_u64_cell(model.duration_p95_ms)} ms, max ${opt_u64_cell(model.duration_max_ms)} ms)."
+    } else {
+        "Duration coverage: unavailable (no stored duration attributes)."
+    }
+    let span_truncation = if model.total_spans > model.shown_spans {
+        "<p class=\"note\">Truncated: showing ${model.shown_spans} of ${model.total_spans} spans.</p>"
+    } else {
+        ""
+    }
+    let event_truncation = if model.total_events > model.shown_events {
+        "<p class=\"note\">Truncated: showing ${model.shown_events} of ${model.total_events} events; summary counts reflect the shown events only.</p>"
+    } else {
+        ""
+    }
+
+    """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+    <title>AgentTrace debugging report — ${html_cell(model.trace_id)}</title>
+    <style>
+    :root { color-scheme: light dark; --bg: #f6f7f9; --surface: #ffffff; --text: #17202a; --muted: #5b6774; --border: #d8dee6; --accent: #175cd3; --error-bg: #fef3f2; --error-text: #b42318; --success-bg: #ecfdf3; --success-text: #027a48; --running-bg: #eff8ff; --running-text: #175cd3; --unknown-bg: #f2f4f7; --unknown-text: #475467; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #101418; --surface: #171d24; --text: #edf2f7; --muted: #a7b3c2; --border: #2b3644; --accent: #84adff; --error-bg: #3a1714; --error-text: #fda29b; --success-bg: #0d2b1d; --success-text: #6ce9a6; --running-bg: #102a4c; --running-text: #84adff; --unknown-bg: #232b36; --unknown-text: #c4cedb; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.5; }
+    main { width: min(1120px, calc(100% - 32px)); margin: 0 auto; padding: 40px 0 56px; }
+    header { margin-bottom: 24px; }
+    .eyebrow { margin: 0 0 6px; color: var(--accent); font-size: 0.82rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.15; overflow-wrap: anywhere; }
+    h2 { margin: 0 0 16px; font-size: 1.25rem; }
+    section { margin-top: 20px; padding: 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+    dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin: 0; }
+    dt { color: var(--muted); font-size: 0.82rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+    dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+    .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+    .summary li { padding: 16px; border: 1px solid var(--border); border-radius: 12px; }
+    .summary strong { display: block; font-size: 1.6rem; line-height: 1.1; }
+    .summary span { color: var(--muted); font-size: 0.9rem; }
+    .note { color: var(--muted); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
+    caption { padding-bottom: 10px; color: var(--muted); text-align: left; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    thead th { color: var(--muted); font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; }
+    tbody th { font-weight: 600; }
+    .status { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--unknown-bg); color: var(--unknown-text); font-size: 0.85rem; font-weight: 650; white-space: nowrap; }
+    .status-error { background: var(--error-bg); color: var(--error-text); }
+    .status-success { background: var(--success-bg); color: var(--success-text); }
+    .status-running { background: var(--running-bg); color: var(--running-text); }
+    .status-cancelled, .status-unknown { background: var(--unknown-bg); color: var(--unknown-text); }
+    footer { margin-top: 20px; color: var(--muted); font-size: 0.9rem; }
+    @media print { body { background: #ffffff; } main { width: 100%; padding: 0; } section { break-inside: avoid; border-color: #cccccc; } }
+    </style>
+    </head>
+    <body>
+    <main>
+    <header>
+    <p class="eyebrow">AgentTrace</p>
+    <h1>Debugging report</h1>
+    <p class="note">Trace ${html_cell(model.trace_id)}</p>
+    </header>
+    <section aria-labelledby="trace-heading">
+    <h2 id="trace-heading">Trace</h2>
+    <dl>
+    <div><dt>Trace ID</dt><dd>${html_cell(model.trace_id)}</dd></div>
+    <div><dt>Session ID</dt><dd>${html_cell(model.session_id)}</dd></div>
+    <div><dt>Status</dt><dd><span class="status ${html_status_class(model.status)}">${html_cell(model.status)}</span></dd></div>
+    <div><dt>Started (UTC)</dt><dd>${html_cell(model.started_at)}</dd></div>
+    <div><dt>Spans</dt><dd>${model.total_spans}</dd></div>
+    <div><dt>Stored events</dt><dd>${model.total_events}</dd></div>
+    </dl>
+    </section>
+    <section aria-labelledby="summary-heading">
+    <h2 id="summary-heading">Observed summary</h2>
+    <ul class="summary">
+    <li><strong>${model.errors}</strong><span>Error events</span></li>
+    <li><strong>${model.commands}</strong><span>Command events</span></li>
+    <li><strong>${model.file_changes}</strong><span>File change events</span></li>
+    <li><strong>${model.known_outcomes}</strong><span>Successful/completed outcomes</span></li>
+    <li><strong>${model.unknown_outcomes}</strong><span>Unknown outcomes</span></li>
+    <li><strong>${model.input_tokens}</strong><span>Input tokens</span></li>
+    <li><strong>${model.output_tokens}</strong><span>Output tokens</span></li>
+    </ul>
+    <p class="note">${duration_summary}</p>
+    </section>
+    <section aria-labelledby="evidence-heading">
+    <h2 id="evidence-heading">Confidence and evidence boundary</h2>
+    <ul>
+    <li>Observed: counts, timestamps, statuses, and durations come from stored redacted events.</li>
+    <li>Unavailable: missing values are reported as unavailable, never as zero.</li>
+    <li>Excluded: prompts, reasoning, assistant text, tool outputs, and unrecognized attributes are not rendered by this report.</li>
+    <li>Heuristics: retry and bottleneck analysis are separate session intelligence outputs and are not asserted as facts here.</li>
+    </ul>
+    </section>
+    <section aria-labelledby="spans-heading">
+    <h2 id="spans-heading">Spans</h2>
+    <div class="table-wrap">
+    <table>
+    <caption>Stored spans in this trace</caption>
+    <thead><tr><th scope="col">Span ID</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Started (UTC)</th></tr></thead>
+    <tbody>
+    ${std.text.join(span_rows, "\n")}
+    </tbody>
+    </table>
+    </div>
+    ${span_truncation}
+    </section>
+    <section aria-labelledby="events-heading">
+    <h2 id="events-heading">Chronological events</h2>
+    <div class="table-wrap">
+    <table>
+    <caption>Stored redacted events in chronological order</caption>
+    <thead><tr><th scope="col">#</th><th scope="col">Timestamp (UTC)</th><th scope="col">Event type</th><th scope="col">Operational label</th><th scope="col">Status</th><th scope="col">Duration</th></tr></thead>
+    <tbody>
+    ${std.text.join(event_rows, "\n")}
+    </tbody>
+    </table>
+    </div>
+    ${event_truncation}
+    </section>
+    <section aria-labelledby="attributes-heading">
+    <h2 id="attributes-heading">Attribute exposure</h2>
+    <div class="table-wrap">
+    <table>
+    <caption>Attribute names observed in shown events and their exposure classification</caption>
+    <thead><tr><th scope="col">Attribute</th><th scope="col">Classification</th></tr></thead>
+    <tbody>
+    ${std.text.join(attribute_rows, "\n")}
+    </tbody>
+    </table>
+    </div>
+    </section>
+    <footer>Generated locally by AgentTrace from stored, redacted operational metadata.</footer>
+    </main>
+    </body>
+    </html>
+    """
 }
