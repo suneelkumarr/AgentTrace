@@ -6,7 +6,7 @@ This guide is the shortest path from cloning AgentTrace to understanding where a
 
 AgentTrace is a local-first forensic debugger for AI coding agents. It imports or receives agent events, validates and redacts them, stores them in SQLite, correlates them into projects, sessions, traces, and spans, and exposes them through a local HTTP API and React dashboard.
 
-The main design rule is simple: **private agent activity stays local by default**. The core binds to `127.0.0.1` unless `--host 0.0.0.0` is explicitly supplied, and likely secrets are redacted before persistence.
+The main design rule is simple: **private agent activity stays local by default**. The core binds to `127.0.0.1` unless `--host 0.0.0.0` is explicitly supplied with `AGENTTRACE_API_TOKEN`, validates `Host`/`Origin` on every request, and redacts likely secrets before persistence.
 
 ## Try the seeded demo
 
@@ -31,9 +31,10 @@ npm run dev
 
 Open <http://127.0.0.1:5173>. The demo contains multiple projects and sessions, repeated commands, errors, file changes, token counts, durations, and a fake secret that should appear only as `[REDACTED]`.
 
-Docker is also available:
+Docker is also available. Compose requires an API token because the core binds `0.0.0.0` inside its container; nginx injects the token when proxying dashboard requests:
 
 ```bash
+export AGENTTRACE_API_TOKEN="$(openssl rand -hex 32)"
 docker compose -f docker/docker-compose.yml up --build
 ```
 
@@ -223,7 +224,7 @@ bash scripts/test-http-boundary.sh
 
 - Never commit real transcripts, prompts, API keys, tokens, cookies, private source code, or local databases.
 - Keep localhost as the default bind address.
-- Treat `--host 0.0.0.0` as an explicit deployment choice, not a convenience default.
+- Treat `--host 0.0.0.0` as an explicit deployment choice, not a convenience default. It requires `AGENTTRACE_API_TOKEN`; never pass the token as a command-line argument or commit it.
 - Redact before persistence.
 - Use parameterized SQL.
 - Keep ingestion bounded and reject oversized bodies.

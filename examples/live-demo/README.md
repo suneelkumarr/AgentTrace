@@ -207,6 +207,7 @@ node examples\live-demo\node-service.mjs --dry-run
 ## Troubleshooting
 
 - **Core not reachable:** confirm `GET http://127.0.0.1:8080/v1/health` returns `status: ok`, or pass `--endpoint` / set `AGENTTRACE_ENDPOINT`.
+- **`401 unauthorized`:** the core was started with `AGENTTRACE_API_TOKEN` (required for `--host 0.0.0.0` and Docker). Export the same token for the producers and for `npm run dev` so the SDKs and the Vite proxy send it; loopback-only cores without a token need no configuration.
 - **Dashboard shows old seeded data too:** that is expected; Live merges every project in the database. Use the project filter or search for `live-`.
 - **Events report `accepted=0`:** those event IDs already exist. Use a new run or omit `--run-id`.
 - **Nothing appears:** make sure the dashboard proxy points at the same core port. By default it proxies `/v1` to `http://127.0.0.1:8080`; set `AGENTTRACE_API_URL` before `npm run dev` to change it.

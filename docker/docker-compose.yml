@@ -3,6 +3,9 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.core
+    environment:
+      AGENTTRACE_API_TOKEN: "${AGENTTRACE_API_TOKEN:?Set AGENTTRACE_API_TOKEN to a 32-256 character token}"
+      AGENTTRACE_ALLOWED_HOSTS: "${AGENTTRACE_ALLOWED_HOSTS:-}"
     ports:
       - "127.0.0.1:${AGENTTRACE_CORE_PORT:-8080}:8080"
     volumes:
@@ -12,6 +15,8 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.dashboard
+    environment:
+      AGENTTRACE_API_TOKEN: "${AGENTTRACE_API_TOKEN:?Set AGENTTRACE_API_TOKEN to a 32-256 character token}"
     ports:
       - "127.0.0.1:${AGENTTRACE_DASHBOARD_PORT:-5173}:80"
     depends_on:

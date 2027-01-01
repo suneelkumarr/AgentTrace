@@ -42,16 +42,20 @@ export function createEvent({
 }
 
 export class AgentTraceClient {
-  constructor(endpoint = 'http://127.0.0.1:8080') {
+  constructor(endpoint = 'http://127.0.0.1:8080', apiToken = process.env.AGENTTRACE_API_TOKEN) {
     this.endpoint = endpoint.replace(/\/+$/, '');
+    this.apiToken = apiToken;
   }
 
   async #request(method, path, body, contentType = 'application/json') {
     let res;
     try {
+      const headers = {};
+      if (body !== undefined) headers['Content-Type'] = contentType;
+      if (this.apiToken) headers.Authorization = `Bearer ${this.apiToken}`;
       res = await fetch(`${this.endpoint}${path}`, {
         method,
-        headers: body !== undefined ? { 'Content-Type': contentType } : undefined,
+        headers,
         body,
       });
     } catch (err) {

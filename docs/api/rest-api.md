@@ -1,6 +1,14 @@
 # REST API (`v1`)
 
-The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bound to `127.0.0.1` by default (`--host 0.0.0.0` is available explicitly for containers). Business logic, correlation, validation, redaction, and aggregation stay in the Blood core engine.
+The AgentTrace backend exposes `agenttrace-core` through a thin HTTP service bound to `127.0.0.1` by default. Business logic, correlation, validation, redaction, and aggregation stay in the Blood core engine.
+
+## Authentication and browser boundary
+
+- Loopback mode works without a token for the bundled dashboard and SDKs, but every request must have an allowlisted `Host` header: `127.0.0.1`, `localhost`, or `[::1]` (any port), plus exact hosts listed in the comma-separated `AGENTTRACE_ALLOWED_HOSTS` environment variable. Other hosts get `421` (`host_not_allowed`).
+- If an `Origin` header is present, its hostname must be loopback or allowlisted; malformed origins and `Origin: null` get `403` (`origin_not_allowed`). `Sec-Fetch-Site: cross-site` is rejected with `403` for every route except `GET /v1/health`.
+- `--host 0.0.0.0` (including the Docker core container) refuses to start unless `AGENTTRACE_API_TOKEN` is set to a 32–256 character token using letters, digits, `.`, `_`, `-`, or `~`. The token is read from the environment only, never from argv.
+- When a token is configured — on any bind address — every route, including health, requires `Authorization: Bearer <token>`; missing or wrong tokens get `401` (`unauthorized`) with `WWW-Authenticate: Bearer`.
+- Remote access by LAN hostname/IP requires both the token and adding that exact host to `AGENTTRACE_ALLOWED_HOSTS`. The Python and Node SDKs accept a token argument or read `AGENTTRACE_API_TOKEN`; the Vite and nginx dashboard proxies inject it server-side.
 
 ## Endpoints (All 18 `v1` Routes)
 

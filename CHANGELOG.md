@@ -17,6 +17,9 @@ All notable changes to AgentTrace will be documented in this file.
 - Local stdio MCP server via `agenttrace-core mcp [--db PATH]` exposing seven read-only trace-query tools (`get_trace`, `list_traces`, `list_sessions`, `list_events`, `analyze_session`, `get_trace_report`, `get_overview`) over stored, redacted data, with protocol-version negotiation, verbatim string/number request IDs, bounded requests/results/pagination, and no network listener.
 - Declarative importer plugins via `agenttrace-core plugins list`, `agenttrace-core plugins validate <manifest_path>`, and `agenttrace-core import <jsonl_path> --plugin <manifest_path>`, with versioned JSON manifests, bounded field mappings, sensitive-field rejection, plugin-scoped IDs, and canonical validation/redaction before persistence; plugins contain no executable code and are not accepted over HTTP or MCP.
 
+### Security
+- HTTP authentication boundary (ADR-004): every request must carry an allowlisted `Host` (loopback plus exact `AGENTTRACE_ALLOWED_HOSTS` entries), cross-origin/`null` `Origin` and `Sec-Fetch-Site: cross-site` requests are rejected, and `--host 0.0.0.0` now refuses to start without `AGENTTRACE_API_TOKEN` and requires `Authorization: Bearer <token>` on every route. Docker Compose requires the token and the nginx/Vite dashboard proxies inject it server-side; Python and Node SDKs accept a token or read the same environment variable. Existing unauthenticated `0.0.0.0` deployments must set a token — an intentional breaking security change.
+
 ## [0.2.0] — 2026-12-28
 
 ### Added

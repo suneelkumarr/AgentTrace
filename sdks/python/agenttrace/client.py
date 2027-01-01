@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import urllib.error
 import urllib.request
 import uuid
@@ -58,16 +59,27 @@ def create_event(
 class AgentTraceClient:
     """Zero-dependency local-first HTTP client for agenttrace-core."""
 
-    def __init__(self, endpoint: str = "http://127.0.0.1:8080", timeout_s: float = 5.0) -> None:
+    def __init__(
+        self,
+        endpoint: str = "http://127.0.0.1:8080",
+        timeout_s: float = 5.0,
+        api_token: str | None = None,
+    ) -> None:
         self.endpoint = endpoint.rstrip("/")
         self.timeout_s = timeout_s
+        self.api_token = api_token if api_token is not None else os.environ.get("AGENTTRACE_API_TOKEN")
 
     def _request(self, method: str, path: str, body: bytes | None = None, content_type: str = "application/json") -> dict[str, Any]:
+        headers: dict[str, str] = {}
+        if body is not None:
+            headers["Content-Type"] = content_type
+        if self.api_token:
+            headers["Authorization"] = f"Bearer {self.api_token}"
         req = urllib.request.Request(
             f"{self.endpoint}{path}",
             data=body,
             method=method,
-            headers={"Content-Type": content_type} if body is not None else {},
+            headers=headers,
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:

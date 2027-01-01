@@ -1,11 +1,10 @@
 namespace agenttrace_core
 
-test "serve_host_validation_defaults_to_loopback_and_allows_any_addr" {
+test "serve_host_validation_defaults_to_loopback_and_rejects_unknown_hosts" {
     provide { std.sys.Host } {
         assert run_cli(["serve", "--port", "18092"]) == 0
         assert run_cli(["serve", "--host", "127.0.0.1", "--port", "18092"]) == 0
         assert run_cli(["serve", "--host", "localhost", "--port", "18092"]) == 0
-        assert run_cli(["serve", "--host", "0.0.0.0", "--port", "18092"]) == 0
         assert run_cli(["serve", "--host", "192.168.1.10", "--port", "18092"]) == 2
     }
 }

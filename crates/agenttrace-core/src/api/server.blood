@@ -130,7 +130,259 @@ fn report_filename(trace_id: str, extension: str) -> str {
     "trace-${safe}.${extension}"
 }
 
-pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+@derive(Copy)
+struct TextRange {
+    pub start: u64
+    pub end: u64
+}
+
+fn trim_range(s: str, start: u64, end: u64) -> TextRange {
+    let a = start
+    let b = end
+    while a < b && (s.byte(a) == 32 || s.byte(a) == 9) {
+        a += 1
+    }
+    while b > a && (s.byte(b - 1) == 32 || s.byte(b - 1) == 9) {
+        b -= 1
+    }
+    TextRange { start: a, end: b }
+}
+
+fn port_range_is_valid(s: str, start: u64, end: u64) -> bool {
+    if start >= end || end - start > 5 {
+        return false
+    }
+    let value: u64 = 0
+    let i = start
+    while i < end {
+        let b = s.byte(i)
+        if b < 48 || b > 57 {
+            return false
+        }
+        value = (value * 10) + (b - 48).to_u64()
+        i += 1
+    }
+    value > 0 && value <= 65535
+}
+
+fn hostname_range(s: str, raw_start: u64, raw_end: u64) -> TextRange {
+    let trimmed = trim_range(s, raw_start, raw_end)
+    let start = trimmed.start
+    let end = trimmed.end
+    if start >= end {
+        return TextRange { start: start, end: start }
+    }
+    if s.byte(start) == 91 {
+        let close = start + 1
+        while close < end && s.byte(close) != 93 {
+            close += 1
+        }
+        if close >= end || close == start + 1 {
+            return TextRange { start: start, end: start }
+        }
+        if close + 1 < end {
+            if s.byte(close + 1) != 58 || !port_range_is_valid(s, close + 2, end) {
+                return TextRange { start: start, end: start }
+            }
+        }
+        let has_colon = false
+        let i = start + 1
+        while i < close {
+            let b = s.byte(i)
+            let ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102) || b == 58 || b == 46
+            if !ok {
+                return TextRange { start: start, end: start }
+            }
+            if b == 58 {
+                has_colon = true
+            }
+            i += 1
+        }
+        if !has_colon {
+            return TextRange { start: start, end: start }
+        }
+        return TextRange { start: start + 1, end: close }
+    }
+    let colon = end
+    let i = start
+    while i < end {
+        if s.byte(i) == 58 {
+            if colon != end {
+                return TextRange { start: start, end: start }
+            }
+            colon = i
+        }
+        i += 1
+    }
+    let host_end = colon
+    if colon != end && !port_range_is_valid(s, colon + 1, end) {
+        return TextRange { start: start, end: start }
+    }
+    if host_end > start && s.byte(host_end - 1) == 46 {
+        host_end -= 1
+    }
+    if host_end <= start {
+        return TextRange { start: start, end: start }
+    }
+    let j = start
+    while j < host_end {
+        let b = s.byte(j)
+        let ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95
+        if !ok {
+            return TextRange { start: start, end: start }
+        }
+        j += 1
+    }
+    TextRange { start: start, end: host_end }
+}
+
+fn origin_hostname_range(origin: str) -> TextRange {
+    let trimmed = trim_range(origin, 0, origin.len())
+    let start = trimmed.start
+    let end = trimmed.end
+    let sep = end
+    let i = start
+    while i + 2 < end && sep == end {
+        if origin.byte(i) == 58 && origin.byte(i + 1) == 47 && origin.byte(i + 2) == 47 {
+            sep = i
+        }
+        i += 1
+    }
+    if sep == end {
+        return TextRange { start: start, end: start }
+    }
+    if !range_eq_ascii_lower(origin, TextRange { start: start, end: sep }, "http") && !range_eq_ascii_lower(origin, TextRange { start: start, end: sep }, "https") {
+        return TextRange { start: start, end: start }
+    }
+    let authority_start = sep + 3
+    let authority_end = authority_start
+    while authority_end < end && origin.byte(authority_end) != 47 && origin.byte(authority_end) != 63 && origin.byte(authority_end) != 35 {
+        if origin.byte(authority_end) == 64 {
+            return TextRange { start: start, end: start }
+        }
+        authority_end += 1
+    }
+    hostname_range(origin, authority_start, authority_end)
+}
+
+fn range_eq_ascii_lower(s: str, range: TextRange, target: str) -> bool {
+    if range.end - range.start != target.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i < target.len() {
+        let b = s.byte(range.start + i)
+        let lowered = if b >= 65 && b <= 90 { b + 32 } else { b }
+        if lowered != target.byte(i) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn ranges_eq_ascii_lower(a: str, a_range: TextRange, b: str, b_range: TextRange) -> bool {
+    if a_range.end - a_range.start != b_range.end - b_range.start {
+        return false
+    }
+    let i: u64 = 0
+    while i < a_range.end - a_range.start {
+        let a_byte = a.byte(a_range.start + i)
+        let b_byte = b.byte(b_range.start + i)
+        let a_lowered = if a_byte >= 65 && a_byte <= 90 { a_byte + 32 } else { a_byte }
+        let b_lowered = if b_byte >= 65 && b_byte <= 90 { b_byte + 32 } else { b_byte }
+        if a_lowered != b_lowered {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn host_is_allowed(host: str, range: TextRange, allowed_hosts: str) -> bool {
+    if range_eq_ascii_lower(host, range, "127.0.0.1") || range_eq_ascii_lower(host, range, "localhost") || range_eq_ascii_lower(host, range, "::1") {
+        return true
+    }
+    let entry_start: u64 = 0
+    let i: u64 = 0
+    while i <= allowed_hosts.len() {
+        if i == allowed_hosts.len() || allowed_hosts.byte(i) == 44 {
+            let entry_range = hostname_range(allowed_hosts, entry_start, i)
+            if entry_range.end > entry_range.start && ranges_eq_ascii_lower(host, range, allowed_hosts, entry_range) {
+                return true
+            }
+            entry_start = i + 1
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn api_token_is_valid(token: str) -> bool {
+    if token.len() < 32 || token.len() > 256 {
+        return false
+    }
+    let i: u64 = 0
+    while i < token.len() {
+        let b = token.byte(i)
+        let ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 46 || b == 126
+        if !ok {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn token_matches(provided: Option<str>, expected: str) -> bool {
+    if provided is .None {
+        return false
+    }
+    let candidate = provided ?? ""
+    if candidate.len() > 256 {
+        return false
+    }
+    let diff: u64 = if candidate.len() > expected.len() { candidate.len() - expected.len() } else { expected.len() - candidate.len() }
+    let limit = if candidate.len() > expected.len() { candidate.len() } else { expected.len() }
+    let i: u64 = 0
+    while i < limit {
+        let a: u64 = if i < candidate.len() { candidate.byte(i).to_u64() } else { 0 }
+        let b: u64 = if i < expected.len() { expected.byte(i).to_u64() } else { 0 }
+        if a >= b {
+            diff += (a - b) * (a - b)
+        } else {
+            diff += (b - a) * (b - a)
+        }
+        i += 1
+    }
+    diff == 0
+}
+
+pub fn authorize_http_request(host: Option<str>, origin: Option<str>, sec_fetch_site: Option<str>, bearer: Option<str>, cross_site_protected: bool, api_token: str, allowed_hosts: str) -> u16 {
+    let host_value = host ?? ""
+    let host_range = hostname_range(host_value, 0, host_value.len())
+    if host_range.end <= host_range.start || !host_is_allowed(host_value, host_range, allowed_hosts) {
+        return 421
+    }
+    if origin is .Some(origin_value) {
+        let origin_range = origin_hostname_range(origin_value)
+        if origin_range.end <= origin_range.start || !host_is_allowed(origin_value, origin_range, allowed_hosts) {
+            return 403
+        }
+    }
+    if cross_site_protected && sec_fetch_site is .Some(site) {
+        let site_range = trim_range(site, 0, site.len())
+        if range_eq_ascii_lower(site, site_range, "cross-site") {
+            return 403
+        }
+    }
+    if api_token.len() > 0 && !token_matches(bearer, api_token) {
+        return 401
+    }
+    0
+}
+
+pub layer LocalApp(db_path: str, api_token: str, allowed_hosts: str): http.App needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/v1/health", 1)?
         b.add(http.Method.Post, "/v1/events", 2)?
@@ -153,7 +405,18 @@ pub layer LocalApp(db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, st
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        match req.route_id() {
+        let route_id = req.route_id()
+        let guard_status = authorize_http_request(req.header("Host"), req.header("Origin"), req.header("Sec-Fetch-Site"), req.bearer(), route_id != 1, api_token, allowed_hosts)
+        if guard_status == 401 {
+            return http.Response.error_json(401, "unauthorized", "A valid bearer token is required").with_header("WWW-Authenticate", "Bearer")
+        }
+        if guard_status == 403 {
+            return http.Response.error_json(403, "origin_not_allowed", "Cross-origin requests are not allowed")
+        }
+        if guard_status != 0 {
+            return http.Response.error_json(421, "host_not_allowed", "Host header is not allowed")
+        }
+        match route_id {
             1 => http.Response.json(200, HealthResponse {
                 status: "ok",
                 service: "agenttrace-core",

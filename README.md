@@ -81,10 +81,13 @@ export PATH="$HOME/.local/blood:$PATH"
 blood --version
 ```
 
-Or run both services with Docker:
+Or run both services with Docker. The core binds every interface inside its container, so Compose requires an API token; the dashboard proxy injects it server-side and the browser never receives it:
 ```bash
+export AGENTTRACE_API_TOKEN="$(openssl rand -hex 32)"
 docker compose -f docker/docker-compose.yml up --build
 ```
+
+Keep that token secret. The Python and Node SDKs read the same `AGENTTRACE_API_TOKEN` environment variable when calling an authenticated core.
 
 ---
 

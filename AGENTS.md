@@ -292,6 +292,8 @@ The core must not depend on React, browser APIs, or UI components.
 - Validate all input.
 - Return consistent errors.
 - Bind to localhost by default.
+- Validate the `Host` header against loopback plus explicitly allowlisted hosts, and reject cross-origin browser requests (`Origin` / `Sec-Fetch-Site`).
+- Require an environment-provided bearer token (`AGENTTRACE_API_TOKEN`, never argv) before binding any non-loopback interface, and enforce it on every route when configured.
 - Apply payload and rate/resource limits.
 - Do not expose an unauthenticated listener to the network.
 

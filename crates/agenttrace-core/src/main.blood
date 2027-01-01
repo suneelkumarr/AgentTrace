@@ -6,7 +6,7 @@ priv fn usage_text() -> str {
 
     Usage:
       agenttrace-core init [--db PATH]
-      agenttrace-core serve [--db PATH] [--host HOST] [--port PORT]
+      agenttrace-core serve [--db PATH] [--host HOST] [--port PORT]  (AGENTTRACE_API_TOKEN required for --host 0.0.0.0)
       agenttrace-core import <jsonl_path> [--format canonical|claude-code|codex|opencode | --plugin MANIFEST] [--dry-run] [--db PATH]
       agenttrace-core inspect <trace_id> [--db PATH]
       agenttrace-core export <trace_id> [--db PATH]
@@ -52,6 +52,24 @@ priv fn serve_addr_for_host(host: str) -> Option<u32> {
         "0.0.0.0" => .Some(http.ANY_ADDR)
         _ => .None
     }
+}
+
+priv fn configured_api_token() -> str needs { std.sys.Env } {
+    std.sys.Env.var("AGENTTRACE_API_TOKEN") ?? ""
+}
+
+priv fn configured_allowed_hosts() -> str needs { std.sys.Env } {
+    std.sys.Env.var("AGENTTRACE_ALLOWED_HOSTS") ?? ""
+}
+
+pub fn serve_security_is_valid(host: str, api_token: str) -> bool {
+    if api_token.len() > 0 && !agenttrace_core.api.api_token_is_valid(api_token) {
+        return false
+    }
+    if host == "0.0.0.0" && api_token.len() == 0 {
+        return false
+    }
+    true
 }
 
 priv fn write_line(msg: str) needs { std.sys.Stdio } {
@@ -174,6 +192,15 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
         let host = parse_flag_value(args, "--host") ?? "127.0.0.1"
         if serve_addr_for_host(host) is .None {
             write_line("error: unsupported --host value '${host}' (expected 127.0.0.1, localhost, or 0.0.0.0)")
+            return 2
+        }
+        let api_token = configured_api_token()
+        if !serve_security_is_valid(host, api_token) {
+            if host == "0.0.0.0" && api_token.len() == 0 {
+                write_line("error: --host 0.0.0.0 requires AGENTTRACE_API_TOKEN (32-256 chars: letters, digits, '.', '_', '-', '~')")
+            } else {
+                write_line("error: AGENTTRACE_API_TOKEN must be 32-256 chars using letters, digits, '.', '_', '-', or '~'")
+            }
             return 2
         }
         let _ = port
@@ -463,8 +490,14 @@ pub fn main() -> u8 {
             }
             let host = parse_flag_value(args, "--host") ?? "127.0.0.1"
             let addr = serve_addr_for_host(host) ?? http.LOOPBACK
-            write_line("agenttrace-core listening on http://${host}:${port}")
-            provide { std.tasks.PoolTasks, agenttrace_core.api.LocalApp(db_path) } {
+            let api_token = configured_api_token()
+            let allowed_hosts = configured_allowed_hosts()
+            if api_token.len() > 0 {
+                write_line("agenttrace-core listening on http://${host}:${port} (bearer authentication enabled)")
+            } else {
+                write_line("agenttrace-core listening on http://${host}:${port} (loopback only; bearer authentication disabled)")
+            }
+            provide { std.tasks.PoolTasks, agenttrace_core.api.LocalApp(db_path, api_token, allowed_hosts) } {
                 http.serve_with(port, http.ServeOptions { addr: addr }, |_ms: u64| -> http.TickAction { http.TickAction.Continue }) catch {
                     std.sys.IoError { .. } => {
                         write_line("error: server I/O failure")

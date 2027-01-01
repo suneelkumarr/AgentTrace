@@ -53,6 +53,25 @@ describe('AgentTrace Node SDK', () => {
     assert.equal(batch.accepted, 2);
   });
 
+  it('sends the API token as a bearer header', async () => {
+    let seen;
+    globalThis.fetch = async (url, options) => {
+      seen = { url, options };
+      return new Response(JSON.stringify({ status: 'ok' }), { status: 200 });
+    };
+
+    const client = new AgentTraceClient('http://127.0.0.1:8080', 'test-token');
+    await client.health();
+    assert.equal(seen.options.headers.Authorization, 'Bearer test-token');
+
+    process.env.AGENTTRACE_API_TOKEN = 'env-token';
+    try {
+      assert.equal(new AgentTraceClient().apiToken, 'env-token');
+    } finally {
+      delete process.env.AGENTTRACE_API_TOKEN;
+    }
+  });
+
   it('throws AgentTraceError on HTTP error response', async () => {
     globalThis.fetch = async () => new Response('bad request', { status: 400 });
     const client = new AgentTraceClient();

@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -59,6 +60,22 @@ class PythonSdkTests(unittest.TestCase):
         with patch("urllib.request.urlopen", return_value=_FakeResponse({"accepted": 1, "trace_count": 1})):
             res_batch = client.emit_jsonl([ev])
             self.assertEqual(res_batch["trace_count"], 1)
+
+    def test_api_token_is_sent_as_bearer_header(self) -> None:
+        client = AgentTraceClient("http://127.0.0.1:8080", api_token="test-token")
+        captured: dict[str, object] = {}
+
+        def fake_urlopen(req: object, timeout: float) -> _FakeResponse:
+            captured["authorization"] = req.get_header("Authorization")  # type: ignore[attr-defined]
+            captured["timeout"] = timeout
+            return _FakeResponse({"status": "ok"})
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            self.assertEqual(client.health()["status"], "ok")
+        self.assertEqual(captured["authorization"], "Bearer test-token")
+
+        with patch.dict(os.environ, {"AGENTTRACE_API_TOKEN": "env-token"}):
+            self.assertEqual(AgentTraceClient("http://127.0.0.1:8080").api_token, "env-token")
 
     def test_connection_failure_raises_agenttrace_error(self) -> None:
         client = AgentTraceClient("http://127.0.0.1:1")

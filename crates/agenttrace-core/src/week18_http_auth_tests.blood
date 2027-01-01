@@ -1,0 +1,42 @@
+namespace agenttrace_core
+
+test "http_guard_allows_loopback_dashboard_and_sdk_requests_without_token" {
+    assert agenttrace_core.api.authorize_http_request(.Some("127.0.0.1:8080"), .None, .None, .None, true, "", "") == 0
+    assert agenttrace_core.api.authorize_http_request(.Some("127.0.0.1:8080"), .Some("http://127.0.0.1:5173"), .Some("same-origin"), .None, true, "", "") == 0
+    assert agenttrace_core.api.authorize_http_request(.Some("localhost:8080"), .Some("http://localhost:5173"), .Some("same-origin"), .None, true, "", "") == 0
+    assert agenttrace_core.api.authorize_http_request(.Some("[::1]:8080"), .Some("http://[::1]:5173"), .Some("same-origin"), .None, true, "", "") == 0
+}
+
+test "http_guard_rejects_dns_rebinding_hosts_and_cross_origin_browsers" {
+    assert agenttrace_core.api.authorize_http_request(.Some("evil.example:8080"), .None, .None, .None, true, "", "") == 421
+    assert agenttrace_core.api.authorize_http_request(.None, .None, .None, .None, true, "", "") == 421
+    assert agenttrace_core.api.authorize_http_request(.Some("127.0.0.1:8080"), .Some("https://evil.example"), .Some("cross-site"), .None, true, "", "") == 403
+    assert agenttrace_core.api.authorize_http_request(.Some("127.0.0.1:8080"), .Some("null"), .Some("cross-site"), .None, true, "", "") == 403
+    assert agenttrace_core.api.authorize_http_request(.Some("127.0.0.1:8080"), .None, .Some("cross-site"), .None, true, "", "") == 403
+}
+
+test "http_guard_requires_configured_bearer_token" {
+    let token = "0123456789abcdef0123456789abcdef"
+    assert agenttrace_core.api.authorize_http_request(.Some("127.0.0.1:8080"), .None, .None, .None, true, token, "") == 401
+    assert agenttrace_core.api.authorize_http_request(.Some("127.0.0.1:8080"), .None, .None, .Some("0123456789abcdef0123456789abcde0"), true, token, "") == 401
+    assert agenttrace_core.api.authorize_http_request(.Some("127.0.0.1:8080"), .None, .None, .Some(token.clone()), true, token, "") == 0
+    assert agenttrace_core.api.authorize_http_request(.Some("127.0.0.1:8080"), .Some("https://evil.example"), .Some("cross-site"), .Some(token.clone()), true, token, "") == 403
+}
+
+test "http_guard_allows_explicitly_configured_hosts_only" {
+    let token = "0123456789abcdef0123456789abcdef"
+    assert agenttrace_core.api.authorize_http_request(.Some("agenttrace.local:8080"), .Some("https://agenttrace.local:8443"), .Some("same-origin"), .Some(token.clone()), true, token, "agenttrace.local") == 0
+    assert agenttrace_core.api.authorize_http_request(.Some("other.local:8080"), .None, .None, .Some(token.clone()), true, token, "agenttrace.local") == 421
+    assert agenttrace_core.api.authorize_http_request(.Some("agenttrace.local:8080"), .Some("https://other.local"), .Some("cross-site"), .Some(token.clone()), true, token, "agenttrace.local") == 403
+}
+
+test "api_token_format_and_network_bind_validation" {
+    assert agenttrace_core.api.api_token_is_valid("0123456789abcdef0123456789abcde~")
+    assert !agenttrace_core.api.api_token_is_valid("too-short")
+    assert !agenttrace_core.api.api_token_is_valid("0123456789abcdef0123456789abcde!")
+    assert serve_security_is_valid("127.0.0.1", "")
+    assert serve_security_is_valid("localhost", "")
+    assert !serve_security_is_valid("0.0.0.0", "")
+    assert serve_security_is_valid("0.0.0.0", "0123456789abcdef0123456789abcdef")
+    assert !serve_security_is_valid("127.0.0.1", "too-short")
+}
